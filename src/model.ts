@@ -35,7 +35,7 @@ export type Ask = (messages: Message[], tools: Tool[], signal?: AbortSignal) => 
 /** A refusal another model would not change, such as a bad key or a used-up limit. */
 export class ModelError extends Error {}
 
-const TIMEOUT_MS = 15_000;
+const TIMEOUT_MS = 30_000;
 /** Most answers take about a second. After this long the next model is asked too, and the first answer wins. */
 const IMPATIENT_MS = 1_500;
 

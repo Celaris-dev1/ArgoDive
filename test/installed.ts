@@ -8,7 +8,7 @@ import { existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { ensureSpeech } from '../src/speech.ts';
-import { openBar, shoot, sleep, until } from './bar.ts';
+import { meet, openBar, shoot, sleep, until } from './bar.ts';
 
 const program = process.argv[2];
 if (!program) throw new Error('Which app?');
@@ -59,26 +59,22 @@ const child = spawn(
 
 let failed = '';
 try {
-  const { run, mode, enter } = await openBar();
-
-  await mode('invite');
-  await sleep(900);
-  await shoot('1-invite');
-  await enter('dive test test nope');
-  await until('wrong code is refused', async () => String(await run(`document.querySelector('.text').textContent`)).includes("didn't work"));
-  await enter('dive test test test');
-  await mode('hello');
-  await sleep(900);
-  await shoot('2-hello');
+  const { run, mode } = await openBar();
+  const look = async (name: string) => {
+    await sleep(500);
+    await shoot(name);
+  };
+  console.log(`heard in the introduction: ${await meet('dive test test test', { wrong: 'dive test test nope', talks: true, look })}`);
+  await mode('rest');
   await run(`document.querySelector('.face').click()`);
   await until('hears the voice', async () => String(await run(`document.querySelector('textarea').value`)).length > 3, 40_000);
-  await shoot('3-listening');
+  await shoot('6-listening');
   await mode('working', 20_000);
   await until('types', async () => turn >= 2);
-  await shoot('4-working');
+  await shoot('7-working');
   await mode('done');
   await sleep(500);
-  await shoot('5-done');
+  await shoot('8-done');
   console.log(`heard: ${request}`);
   if (!written) failed = 'The line did not show up in the editor.';
   if (windows && !existsSync(join(home, 'invite'))) failed = 'The invite code was not kept.';

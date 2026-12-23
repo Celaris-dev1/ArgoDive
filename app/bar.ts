@@ -2,7 +2,7 @@ import { createEyes } from './eyes.ts';
 import type { Mood } from './eyes.ts';
 import { startMic } from './mic.ts';
 import type { Mic } from './mic.ts';
-import { keyNames, REST, SETTINGS } from './state.ts';
+import { REST, SETTINGS } from './state.ts';
 import type { BarBridge, BarState, Settings, Spot } from './state.ts';
 
 const ICONS = {
@@ -13,14 +13,10 @@ const ICONS = {
 const icon = (name: keyof typeof ICONS) =>
   `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name]}</svg>`;
 
-/** First things to try; each shows a different side of Dive. */
-const IDEAS = ['Show me around this app', 'Work out 18 times 24 in the calculator', 'Write a thank-you note'];
-
 export interface BarOptions {
   bridge: BarBridge;
   /** Replaced in the preview, where there is no microphone. */
   mic?: typeof startMic;
-  mac?: boolean;
 }
 
 /** The label of the button that agrees: "Send the email to Ada" is agreed to with "Send". */
@@ -30,15 +26,14 @@ export function agreeLabel(about: string): string {
 }
 
 function hint(state: BarState): string {
-  if (state.mode === 'invite') return 'DIVE-XXXX-XXXX-XXXX';
   if (state.loading !== undefined) return `Getting voice ready, ${Math.round(state.loading * 100)}%`;
   if (state.mic) return 'Listening';
   if (state.mode === 'asking') return 'Your answer';
   if (state.mode === 'working') return 'What should change?';
-  return state.mode === 'hello' ? 'Or type it' : 'What do you want done?';
+  return 'What do you want done?';
 }
 
-export function mountBar(host: HTMLElement, { bridge, mic: openMic = startMic, mac = false }: BarOptions) {
+export function mountBar(host: HTMLElement, { bridge, mic: openMic = startMic }: BarOptions) {
   host.innerHTML = `
     <div class="bar" data-mode="rest" data-spot="bottom">
       <form class="head">
@@ -48,9 +43,6 @@ export function mountBar(host: HTMLElement, { bridge, mic: openMic = startMic, m
             <p class="text" role="status"></p>
             <p class="deaf"><span></span><button class="link allow" type="button">Allow it</button></p>
             <textarea rows="1" autocomplete="off" spellcheck="false"></textarea>
-            <p class="privacy">While Dive works, pictures of your screen go to its AI. Your voice stays on this computer.</p>
-            <div class="ideas">${IDEAS.map((idea) => `<button type="button">${idea}</button>`).join('')}</div>
-            <p class="keys"></p>
             <div class="choice"><button class="soft no" type="button">Don't</button><button class="strong yes" type="button"></button></div>
           </div>
           <div class="tools">
@@ -93,7 +85,7 @@ export function mountBar(host: HTMLElement, { bridge, mic: openMic = startMic, m
         (level) => eyes.voice(level),
         () => {
           // Silence ends a tapped request; a held key ends it by letting go.
-          if (settings.autoSend && state.mic && state.words && !holding) bridge.submit('');
+          if (settings.autoSend && state.mic && state.words && !holding) bridge.submit('', true);
         },
         settings.microphone,
       );
@@ -135,8 +127,7 @@ export function mountBar(host: HTMLElement, { bridge, mic: openMic = startMic, m
   const mood = (s: BarState): Mood => {
     if (s.mic) return 'listening';
     if (s.held && s.mode === 'working') return 'held';
-    if (s.mode === 'confirm' || s.mode === 'invite') return 'asking';
-    return s.mode === 'hello' ? 'ready' : s.mode;
+    return s.mode === 'confirm' ? 'asking' : s.mode;
   };
 
   function show(next: BarState) {
@@ -148,11 +139,11 @@ export function mountBar(host: HTMLElement, { bridge, mic: openMic = startMic, m
       bar.classList.toggle('listening', next.mic);
       bar.classList.toggle('open', next.input);
       bar.classList.toggle('away', next.away === true);
-      bar.classList.toggle('loading', next.loading !== undefined && next.input && next.mode !== 'invite');
+      bar.classList.toggle('loading', next.loading !== undefined && next.input);
       bar.classList.toggle('deafened', Boolean(next.deaf) && next.input);
       bar.classList.toggle('blocked', next.deaf === 'blocked');
       bar.style.setProperty('--loaded', String(next.loading ?? 0));
-      text.textContent = next.mode === 'hello' ? 'Say what you want done' : next.held && next.mode === 'working' ? 'Paused while you use the mouse' : next.text;
+      text.textContent = next.held && next.mode === 'working' ? 'Paused while you use the mouse' : next.text;
       $('.deaf span').textContent = next.deaf === 'blocked' ? 'Your microphone is blocked.' : 'No microphone was found.';
       $('.yes').textContent = agreeLabel(next.text);
       if (next.mic) input.value = next.words;
@@ -231,7 +222,6 @@ export function mountBar(host: HTMLElement, { bridge, mic: openMic = startMic, m
   press('.allow', bridge.allowMic);
   press('.yes', () => bridge.confirm(true));
   press('.no', () => bridge.confirm(false));
-  for (const idea of host.querySelectorAll('.ideas button')) idea.addEventListener('click', () => bridge.submit(idea.textContent ?? ''));
   head.addEventListener('pointerenter', () => bridge.reading(true));
   head.addEventListener('pointerleave', () => bridge.reading(false));
 
@@ -260,10 +250,6 @@ export function mountBar(host: HTMLElement, { bridge, mic: openMic = startMic, m
   });
   bridge.onSettings((next) => {
     settings = next;
-    $('.keys').innerHTML = `${keyNames(next.shortcut, mac)
-      .map((key) => `<kbd>${key}</kbd>`)
-      .join('')}<span>calls me any time</span>`;
-    fit(() => {});
   });
   show(state);
 }

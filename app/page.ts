@@ -1,12 +1,14 @@
 import { mountBar } from './bar.ts';
 import { mountOverlay } from './overlay.ts';
 import { mountSettings } from './settings.ts';
-import type { BarBridge, Drawing, SettingsBridge } from './state.ts';
+import type { BarBridge, Drawing, SettingsBridge, WelcomeBridge } from './state.ts';
+import { mountWelcome } from './welcome.ts';
 
 const { dive } = window as unknown as {
   dive: {
     bar: BarBridge;
     settings: SettingsBridge;
+    welcome: WelcomeBridge;
     mac: boolean;
     grab(on: boolean): void;
     onDraw(listener: (drawing: Drawing) => void): void;
@@ -15,5 +17,6 @@ const { dive } = window as unknown as {
 };
 if (location.hash === '#overlay') dive.onDraw(mountOverlay(document.body, dive.grab).draw);
 else if (location.hash === '#settings') void mountSettings(document.body, dive.settings, dive.mac);
-else mountBar(document.body, { bridge: dive.bar, mac: dive.mac });
-if (location.hash !== '#settings') dive.ready();
+else if (location.hash === '#welcome') void mountWelcome(document.body, dive.welcome, dive.mac);
+else mountBar(document.body, { bridge: dive.bar });
+if (location.hash !== '#settings' && location.hash !== '#welcome') dive.ready();

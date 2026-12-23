@@ -1,4 +1,4 @@
-/** The settings window: four choices, and a face that shows whether the chosen microphone hears you. */
+/** The settings window: five choices, and a face that shows whether the chosen microphone hears you. */
 import { createEyes } from './eyes.ts';
 import { startMic } from './mic.ts';
 import type { Mic } from './mic.ts';
@@ -15,6 +15,7 @@ export async function mountSettings(host: HTMLElement, bridge: SettingsBridge, m
       <div class="row"><span id="s-key">Call Dive with</span><button class="record" type="button" aria-labelledby="s-key"></button></div>
       <p class="taken" role="alert"></p>
       <div class="row"><label for="s-mic">Microphone</label><select id="s-mic"><option value="">Automatic</option></select></div>
+      <div class="row"><label for="s-voice">Better hearing <small>490 MB</small></label><input id="s-voice" type="checkbox" role="switch"></div>
       <div class="row"><label for="s-send">Send when I stop talking</label><input id="s-send" type="checkbox" role="switch"></div>
       <div class="row"><label for="s-login">Start with the computer</label><input id="s-login" type="checkbox" role="switch"></div>
     </main>`;
@@ -33,6 +34,17 @@ export async function mountSettings(host: HTMLElement, bridge: SettingsBridge, m
   login.checked = now.atLogin;
   send.addEventListener('change', () => void bridge.save({ autoSend: send.checked }));
   login.addEventListener('change', () => void bridge.save({ atLogin: login.checked }));
+
+  const [voice, size] = [$<HTMLInputElement>('#s-voice'), $('small')];
+  voice.checked = now.voice === 'large';
+  bridge.onLoading((part) => {
+    size.textContent = part === undefined ? '490 MB' : `${Math.round(part * 100)}%`;
+  });
+  voice.addEventListener('change', async () => {
+    voice.disabled = true;
+    if (!(await bridge.save({ voice: voice.checked ? 'large' : 'small' }))) voice.checked = !voice.checked;
+    voice.disabled = false;
+  });
 
   let recording = false;
   record.addEventListener('click', () => {

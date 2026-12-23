@@ -1,7 +1,7 @@
 /** Downloads the exact files we tested, and refuses any file whose checksum differs. */
 import { createHash } from 'node:crypto';
 import { execFile } from 'node:child_process';
-import { chmod, mkdir, mkdtemp, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, open, rename, rm, stat } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import { promisify } from 'node:util';
 
@@ -40,15 +40,13 @@ export async function ensureDriver(home: string): Promise<string> {
 export async function ensure(wanted: Download, file: string, progress?: (part: number) => void): Promise<void> {
   const there = () => stat(file).then(Boolean, () => false);
   if (await there()) return;
-  const bytes = await download(wanted, progress);
-
   const folder = dirname(file);
   await mkdir(dirname(folder), { recursive: true });
   const work = await mkdtemp(join(dirname(folder), 'download-'));
   try {
     const archive = join(work, basename(wanted.url));
     const out = join(work, 'out');
-    await writeFile(archive, bytes);
+    await download(wanted, archive, progress);
     await mkdir(out);
     // Windows 10 and later ship a tar that also opens zip files; name it so another tar on PATH is not used.
     const tar = process.platform === 'win32' ? join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'tar.exe') : 'tar';
@@ -64,19 +62,35 @@ export async function ensure(wanted: Download, file: string, progress?: (part: n
   }
 }
 
-async function download({ url, sha256 }: Download, progress?: (part: number) => void): Promise<Uint8Array> {
-  const response = await fetch(url);
-  if (!response.ok || !response.body) throw new Error('A download failed. Check your internet and try again.');
-  const size = Number(response.headers.get('content-length')) || 0;
-  const chunks: Uint8Array[] = [];
+const TRIES = 6;
+
+/** Straight to disk, because a voice model can be half a gigabyte. A dropped connection carries on where it stopped. */
+export async function download({ url, sha256 }: Download, to: string, progress?: (part: number) => void): Promise<void> {
+  const hash = createHash('sha256');
+  const file = await open(to, 'w');
   let got = 0;
-  for await (const chunk of response.body as unknown as AsyncIterable<Uint8Array>) {
-    chunks.push(chunk);
-    got += chunk.length;
-    if (size) progress?.(Math.min(got / size, 1));
+  let size = 0;
+  try {
+    for (let left = TRIES; ; ) {
+      try {
+        const response = await fetch(url, got ? { headers: { range: `bytes=${got}-` } } : {});
+        if (!response.body || response.status !== (got ? 206 : 200)) throw new Error(`Answered ${response.status}`);
+        size ||= Number(response.headers.get('content-length')) || 0;
+        for await (const chunk of response.body as unknown as AsyncIterable<Uint8Array>) {
+          await file.write(chunk);
+          hash.update(chunk);
+          got += chunk.length;
+          left = TRIES;
+          if (size) progress?.(Math.min(got / size, 1));
+        }
+        if (got >= size) break;
+      } catch {
+        if (--left <= 0) throw new Error('A download failed. Check your internet and try again.');
+        await new Promise((resolve) => setTimeout(resolve, 1_500));
+      }
+    }
+  } finally {
+    await file.close();
   }
-  const bytes = Buffer.concat(chunks);
-  if (createHash('sha256').update(bytes).digest('hex') !== sha256)
-    throw new Error('A download was not the file we expected, so it was not used.');
-  return bytes;
+  if (hash.digest('hex') !== sha256) throw new Error('A download was not the file we expected, so it was not used.');
 }

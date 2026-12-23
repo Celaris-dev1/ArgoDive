@@ -18,6 +18,9 @@ export interface Picture {
   height: number;
 }
 
+/** Makes a picture lighter to send without changing its size. */
+export type Lighten = (picture: Picture) => Picture;
+
 export interface Rect {
   x: number;
   y: number;
@@ -102,7 +105,7 @@ export class Screen {
     private readonly driver: Driver,
     /** Windows Dive must not use, such as the terminal it was started from. */
     private hidden: ReadonlySet<number> = new Set(),
-    private readonly own: { pid?: number; aside?: <T>(look: () => Promise<T>) => Promise<T> } = {},
+    private readonly own: { pid?: number; lighten?: Lighten; aside?: <T>(look: () => Promise<T>) => Promise<T> } = {},
   ) {}
 
   private async call(tool: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<DriverResult> {
@@ -161,7 +164,7 @@ export class Screen {
     this.snapshot = typeof state.snapshot_id === 'string' ? state.snapshot_id : '';
     let tree = typeof state.tree_markdown === 'string' ? state.tree_markdown : resultText(result);
     if (tree.length > MAX_TREE_CHARS) tree = `${tree.slice(0, MAX_TREE_CHARS)}\n(list cut short)`;
-    this.last = { windows, window: this.current, tree, ...picture(result) };
+    this.last = { windows, window: this.current, tree, ...this.picture(result) };
     this.locate(state);
     return this.last;
   }
@@ -172,11 +175,20 @@ export class Screen {
     // Dive's own bar and drawings step aside, so the picture shows what is under them.
     const result = await (this.own.aside ? this.own.aside(take) : take());
     this.snapshot = '';
-    this.last = { windows, window: null, tree: '', whole: true, ...picture(result) };
+    this.last = { windows, window: null, tree: '', whole: true, ...this.picture(result) };
     this.frames.clear();
     const full = Number(result.structuredContent?.screen_width);
     this.view = this.last.picture && full > 0 ? { x: 0, y: 0, w: full, h: 0, scale: full / this.last.picture.width } : null;
     return this.last;
+  }
+
+  private picture(result: DriverResult): { picture?: Picture } {
+    const image = result.content?.find((part) => part.type === 'image' && part.data);
+    const width = Number(result.structuredContent?.screenshot_width);
+    const height = Number(result.structuredContent?.screenshot_height);
+    if (!image?.data || !(width > 0) || !(height > 0)) return {};
+    const full = { mimeType: image.mimeType ?? 'image/png', data: image.data, width, height };
+    return { picture: this.own.lighten?.(full) ?? full };
   }
 
   /** The text of row `[n]` in the latest look. */
@@ -496,13 +508,6 @@ export class Screen {
   }
 }
 
-function picture(result: DriverResult): { picture?: Picture } {
-  const image = result.content?.find((part) => part.type === 'image' && part.data);
-  const width = Number(result.structuredContent?.screenshot_width);
-  const height = Number(result.structuredContent?.screenshot_height);
-  if (!image?.data || !(width > 0) || !(height > 0)) return {};
-  return { picture: { mimeType: image.mimeType ?? 'image/png', data: image.data, width, height } };
-}
 
 function rect(value: unknown): Rect | null {
   const v = (value ?? {}) as Record<string, unknown>;

@@ -1,10 +1,10 @@
 /** One conversation with Dive: what the person says or types, what runs, and what the bar shows. */
-import type { Hooks, Outcome } from '../src/engine.ts';
+import type { Hooks, Outcome, Turn } from '../src/engine.ts';
 import type { Action } from '../src/screen.ts';
 import { REST } from './state.ts';
 import type { BarState } from './state.ts';
 
-export type Run = (task: string, hooks: Hooks, signal: AbortSignal) => Promise<Outcome>;
+export type Run = (task: string, hooks: Hooks, signal: AbortSignal, past: readonly Turn[]) => Promise<Outcome>;
 
 const STOP = /^\W*(stop|cancel|never ?mind|stop it|stop that)\W*$/i;
 const YES = /^\W*(yes|yeah|yep|yup|ok|okay|sure|go ahead|do it|go on|please do|send it)\b/i;
@@ -14,6 +14,9 @@ const GLANCE = 60;
 const GLANCE_MS = 5_000;
 /** Unused this long, Dive stops listening and gets out of the way. */
 export const IDLE_MS = 60_000;
+/** How much of the conversation a new request may lean on, and for how long. */
+const REMEMBER = 6;
+const FORGET_MS = 20 * 60_000;
 
 export class Session {
   private state: BarState = REST;
@@ -28,6 +31,8 @@ export class Session {
   private rest: ReturnType<typeof setTimeout> | undefined;
   private over = false;
   private task = '';
+  private past: Turn[] = [];
+  private spokeAt = 0;
 
   constructor(
     private readonly run: Run,
@@ -47,16 +52,6 @@ export class Session {
   open(talk: boolean) {
     if (this.running) this.set({ mic: talk, input: true, words: '', deaf: undefined });
     else this.set({ mode: 'ready', text: '', mic: talk, input: true, words: '', deaf: undefined });
-  }
-
-  /** Dive cannot start before it has been let in. */
-  invite(text = 'Paste your invite code') {
-    this.set({ mode: 'invite', text, input: true });
-  }
-
-  /** The first time Dive runs. */
-  hello() {
-    this.set({ mode: 'hello', input: true });
   }
 
   deaf(why: BarState['deaf']) {
@@ -136,6 +131,12 @@ export class Session {
     agree(yes);
   }
 
+  /** Esc, from wherever the person is: it puts a correction away first, and stops the work otherwise. */
+  escape() {
+    if (this.state.mode === 'working' && this.state.input) this.close();
+    else this.stop();
+  }
+
   stop() {
     this.running?.abort(new Error('Stopped.'));
   }
@@ -151,6 +152,8 @@ export class Session {
     this.task = task;
     this.notes = [];
     this.drawn = false;
+    if (Date.now() - this.spokeAt > FORGET_MS) this.past = [];
+    const did: string[] = [];
     this.set({ mode: 'working', text: 'Looking', mic: false, input: false, words: '', deaf: undefined });
     const { signal } = running;
     /** Waits for the person, or for Stop. */
@@ -184,12 +187,14 @@ export class Session {
           event: (event) => {
             if (event.type === 'step') {
               this.drawn = false;
+              if (event.saying) did.push(event.saying);
               if (event.saying) this.set({ mode: 'working', text: event.saying });
             }
             if (event.type === 'checked' && !event.finished) this.set({ mode: 'working', text: 'Checking again' });
           },
         },
         signal,
+        this.past,
       );
       end = { mode: outcome.ok ? 'done' : 'failed', text: outcome.text };
     } catch (error) {
@@ -197,6 +202,8 @@ export class Session {
         ? { mode: 'done', text: 'Stopped' }
         : { mode: 'failed', text: error instanceof Error ? error.message : 'Something went wrong.' };
     }
+    this.past = [...this.past, { asked: task, did: did.slice(-12).join('; '), answer: end.text }].slice(-REMEMBER);
+    this.spokeAt = Date.now();
     this.running = this.answer = this.agree = null;
     if (signal.aborted) this.drawn = false;
     this.set({ ...end, mic: false, input: false, words: '', held: false });

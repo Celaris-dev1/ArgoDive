@@ -1,13 +1,16 @@
-/** The speech model: about 100 MB, downloaded once, and run on the person's own computer. */
+/** The speech models: downloaded once, and run on the person's own computer. */
+import { stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { ensure } from './install.ts';
 
-const NAME = 'sherpa-onnx-nemo-parakeet_tdt_transducer_110m-en-36000-int8';
-const MODEL = {
-  url: `https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/${NAME}.tar.bz2`,
-  sha256: 'f628312e9fdf8686374cb01a69425c41732529d540860311f16f37cbc32cfe9b',
-  inner: NAME,
+const FROM = 'https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models';
+const model = (name: string, folder: string, sha256: string) => ({ url: `${FROM}/${name}.tar.bz2`, inner: name, folder, sha256 });
+/** The small one is about 100 MB. The large one is 490 MB and makes far fewer mistakes with accents, but needs a faster computer. */
+const MODELS = {
+  small: model('sherpa-onnx-nemo-parakeet_tdt_transducer_110m-en-36000-int8', 'speech-en-110m', 'f628312e9fdf8686374cb01a69425c41732529d540860311f16f37cbc32cfe9b'),
+  large: model('sherpa-onnx-nemo-parakeet-tdt-0.6b-v3-int8', 'speech-600m-v3', 'a2bc508667e1016024d4a335627c1f3d866a0b9e70a2279fed299b18e756e3d1'),
 };
+export type Voice = keyof typeof MODELS;
 
 export interface SpeechFiles {
   encoder: string;
@@ -16,13 +19,16 @@ export interface SpeechFiles {
   tokens: string;
 }
 
-export async function ensureSpeech(home: string, progress?: (part: number) => void): Promise<SpeechFiles> {
-  const file = (name: string) => join(home, 'speech-en-110m', name);
-  await ensure(MODEL, file('tokens.txt'), progress);
+const file = (home: string, voice: Voice, name: string) => join(home, MODELS[voice].folder, name);
+
+export const hasSpeech = (home: string, voice: Voice) => stat(file(home, voice, 'tokens.txt')).then(Boolean, () => false);
+
+export async function ensureSpeech(home: string, progress?: (part: number) => void, voice: Voice = 'small'): Promise<SpeechFiles> {
+  await ensure(MODELS[voice], file(home, voice, 'tokens.txt'), progress);
   return {
-    encoder: file('encoder.int8.onnx'),
-    decoder: file('decoder.int8.onnx'),
-    joiner: file('joiner.int8.onnx'),
-    tokens: file('tokens.txt'),
+    encoder: file(home, voice, 'encoder.int8.onnx'),
+    decoder: file(home, voice, 'decoder.int8.onnx'),
+    joiner: file(home, voice, 'joiner.int8.onnx'),
+    tokens: file(home, voice, 'tokens.txt'),
   };
 }

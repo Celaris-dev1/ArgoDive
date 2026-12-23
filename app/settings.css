@@ -40,6 +40,11 @@
 .settings .row ~ .row {
   border-top: 1px solid var(--line);
 }
+.settings small {
+  margin-left: 6px;
+  font-size: 13px;
+  opacity: 0.7;
+}
 .settings .record {
   display: flex;
   align-items: center;

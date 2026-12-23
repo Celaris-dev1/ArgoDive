@@ -152,8 +152,7 @@
 }
 .round:active,
 .soft:active,
-.strong:active,
-.ideas button:active {
+.strong:active {
   scale: 0.96;
 }
 .round svg {
@@ -202,23 +201,21 @@
 }
 
 /* Which parts each moment needs */
-.bar :is(.text, .deaf, .privacy, .ideas, .keys, .choice, .again, .stop, .close, .send),
+.bar :is(.text, .deaf, .choice, .again, .stop, .close, .send),
 .bar:not(.open) :is(textarea, .mic),
 .bar.open.typing .mic,
-.bar.open[data-mode='invite'] .mic,
 .bar.open.listening .mic {
   display: none;
 }
 .bar.open:is(.typing, .listening) .send,
-.bar:is([data-mode='done'], [data-mode='failed'], [data-mode='hello'], [data-mode='invite']) .close,
+.bar:is([data-mode='done'], [data-mode='failed']) .close,
 .bar[data-mode='working']:not(.open) .stop,
 .bar[data-mode='done'] .mic {
   display: grid;
 }
-.bar:is([data-mode='hello'], [data-mode='asking'], [data-mode='invite'], [data-mode='confirm'], [data-mode='done'], [data-mode='failed']) .text,
+.bar:is([data-mode='asking'], [data-mode='confirm'], [data-mode='done'], [data-mode='failed']) .text,
 .bar[data-mode='working']:not(.open) .text,
 .bar.deafened .deaf,
-.bar[data-mode='invite'] .privacy,
 .bar[data-mode='failed'] .again {
   display: block;
 }
@@ -284,13 +281,13 @@
 }
 
 /* Asking: the question is the biggest thing on the bar. */
-.bar:is([data-mode='hello'], [data-mode='asking'], [data-mode='invite'], [data-mode='confirm']) .visor {
+.bar:is([data-mode='asking'], [data-mode='confirm']) .visor {
   padding-top: 12px;
 }
-.bar:is([data-mode='hello'], [data-mode='asking'], [data-mode='invite'], [data-mode='confirm']) .face {
+.bar:is([data-mode='asking'], [data-mode='confirm']) .face {
   margin-top: 0;
 }
-.bar:is([data-mode='hello'], [data-mode='asking'], [data-mode='invite'], [data-mode='confirm']) .text {
+.bar:is([data-mode='asking'], [data-mode='confirm']) .text {
   padding: 3px 8px 4px 0;
   font-size: 18px;
   line-height: 26px;
@@ -305,66 +302,6 @@
 }
 .bar[data-mode='confirm'] .tools {
   display: none;
-}
-
-/* The first meeting */
-.bar:is([data-mode='hello'], [data-mode='invite']) .text {
-  padding-right: 40px;
-}
-.bar[data-mode='hello'] .ideas {
-  display: grid;
-  justify-items: start;
-  gap: 6px;
-  padding: 6px 0 14px;
-}
-.bar .ideas button {
-  padding: 7px 14px;
-  border-radius: 18px;
-  background: var(--lift);
-  text-align: left;
-}
-.bar .ideas button:hover {
-  background: #3b3b49;
-}
-.bar[data-mode='hello'] .keys {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: 5px;
-  padding-bottom: 12px;
-  font-size: 14px;
-  color: var(--hush);
-}
-.keys span {
-  margin-left: 4px;
-}
-.bar kbd {
-  min-width: 26px;
-  padding: 2px 8px 3px;
-  border-radius: 7px;
-  background: var(--paper);
-  box-shadow: 0 2px 0 #c9c1b8;
-  font: 600 13px/1.4 Geist, system-ui, sans-serif;
-  text-align: center;
-  color: var(--visor);
-}
-.bar[data-mode='hello'] .body {
-  display: flex;
-  flex-direction: column;
-}
-.bar[data-mode='hello'] textarea {
-  order: 1;
-}
-.bar[data-mode='hello'] .close {
-  position: absolute;
-  top: 6px;
-  right: 6px;
-}
-
-.bar .privacy {
-  padding: 2px 8px 10px 0;
-  font-size: 14px;
-  color: var(--hush);
 }
 
 .bar.deafened .face {

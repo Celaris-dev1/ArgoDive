@@ -26,11 +26,11 @@ export async function until<T>(what: string, look: () => Promise<T | false | nul
   }
 }
 
-/** Finds the bar of an app started with --remote-debugging-port=9333. */
-export async function openBar() {
-  const address = await until('app opens', async () => {
+/** Finds a window of an app started with --remote-debugging-port=9333. */
+async function attach(page: string) {
+  const address = await until(`${page} opens`, async () => {
     const pages = (await (await fetch('http://127.0.0.1:9333/json/list')).json()) as { url: string; webSocketDebuggerUrl: string }[];
-    return pages.find((page) => page.url.endsWith('/page.html'))?.webSocketDebuggerUrl;
+    return pages.find(({ url }) => url.endsWith(page))?.webSocketDebuggerUrl;
   });
   const socket = new WebSocket(address);
   await new Promise((resolve) => socket.addEventListener('open', resolve, { once: true }));
@@ -47,6 +47,47 @@ export async function openBar() {
       socket.addEventListener('message', hear);
       socket.send(JSON.stringify({ id: mine, method: 'Runtime.evaluate', params: { expression, userGesture: true } }));
     });
+  return run;
+}
+
+/** Goes through the introduction with a code, saying the line in it when there is a recording to say. */
+export async function meet(code: string, { wrong = '', talks = false, look = async (_: string) => {} } = {}) {
+  const run = await attach('#welcome');
+  const text = async (at: string) => String(await run(`document.querySelector('${at}')?.textContent ?? ''`));
+  const next = () => run(`document.querySelector('.next').click()`);
+  const title = (words: string) => until(words, async () => (await text('h1')) === words);
+  const type = (typed: string) => run(`document.querySelector('#code').value=${JSON.stringify(typed)};document.querySelector('.next').click()`);
+  await title("Hi, I'm Dive");
+  if (wrong) {
+    await type(wrong);
+    await until('wrong code is refused', async () => (await text('.wrong')).includes("didn't work"));
+  }
+  await look('1-code');
+  await type(code);
+  await title('What I can do');
+  await look('2-skills');
+  await next();
+  await title('You stay in charge');
+  await look('3-safety');
+  await next();
+  await title('Can I hear you?');
+  let heard = '';
+  if (talks) {
+    await next();
+    await until('hears the voice', async () => (await text('.status')) === 'Did I get that right?', 60_000);
+    heard = await text('.heard');
+    await look('4-voice');
+    await next();
+  } else await run(`document.querySelector('.more button').click()`);
+  await title('Call me any time');
+  await look('5-shortcut');
+  await next();
+  return heard;
+}
+
+/** Finds the bar. */
+export async function openBar() {
+  const run = await attach('/page.html');
   const mode = (wanted: string, ms?: number) => until(wanted, async () => (await run(`document.querySelector('.bar').dataset.mode`)) === wanted, ms);
   const enter = (text: string) =>
     run(`{const t=document.querySelector('textarea');t.value=${JSON.stringify(text)};t.dispatchEvent(new Event('input'));document.querySelector('form').requestSubmit()}`);

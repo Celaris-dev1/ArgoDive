@@ -37,6 +37,38 @@ describe('dive', () => {
     expect(JSON.stringify(model.seen[1])).toContain('* Saved');
   });
 
+  test('a follow-up is understood from what was asked and answered before', async () => {
+    const model = script(act({ do: 'set', n: 0, text: 'hi' }), ['done', { text: 'Shorter now.' }], yes);
+    const past = [{ asked: 'write a note to Ada', did: 'Writing the note', answer: 'The note is ready.' }];
+    await dive('make it shorter', new Screen(fakeComputer().driver), model.ask, people(), undefined, past);
+    expect(model.seen[0]?.slice(1, 4)).toEqual([
+      { role: 'user', content: 'write a note to Ada' },
+      { role: 'assistant', content: '(Done: Writing the note)\nThe note is ready.' },
+      { role: 'user', content: 'make it shorter' },
+    ]);
+    // The check has to know what "it" is too.
+    expect(JSON.stringify(model.seen[2])).toContain('write a note to Ada');
+  });
+
+  test('an answer to a question needs no check, but a claim of work always does', async () => {
+    const answer: Move = ['done', { text: 'It was 540.', answered: true }];
+    const asked = script(answer);
+    expect(await dive('what was it?', new Screen(fakeComputer().driver), asked.ask, people())).toEqual({ ok: true, text: 'It was 540.', steps: 1 });
+    expect(asked.seen.length).toBe(1);
+    const worked = script(act({ do: 'set', n: 0, text: 'hi' }), answer, yes);
+    await dive('write hi', new Screen(fakeComputer().driver), worked.ask, people());
+    expect(worked.seen.length).toBe(3);
+  });
+
+  test('ends with the last action when the screen backs it up, and goes on when it does not', async () => {
+    const last: Move = ['act', { saying: 'Writing', actions: [{ do: 'set', n: 0, text: 'hi' }], finish: 'Written.' }];
+    const good = script(last, yes);
+    expect(await dive('write hi', new Screen(fakeComputer().driver), good.ask, people())).toEqual({ ok: true, text: 'Written.', steps: 1 });
+    const bad = script(last, ['verdict', { finished: false, missing: 'It is not saved.' }], ['give_up', { text: 'x' }]);
+    await dive('write hi and save', new Screen(fakeComputer().driver), bad.ask, people());
+    expect(JSON.stringify(bad.seen[2])).toContain('Not finished yet: It is not saved.');
+  });
+
   test('keeps only the newest screen in what it sends', async () => {
     const pc = fakeComputer();
     const model = script(act({ do: 'set', n: 0, text: 'one' }), act({ do: 'set', n: 0, text: 'two' }), ['give_up', { text: 'x' }]);

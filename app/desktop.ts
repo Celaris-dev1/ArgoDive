@@ -10,19 +10,22 @@ import { dive } from '../src/engine.ts';
 import { ensureDriver } from '../src/install.ts';
 import { connect } from '../src/model.ts';
 import { Screen } from '../src/screen.ts';
-import type { Action, Rect } from '../src/screen.ts';
+import type { Action, Picture, Rect } from '../src/screen.ts';
 import { ensureSpeech } from '../src/speech.ts';
 import type { FromEars, ToEars } from './ears.ts';
 import { checkInvite, forgetInvite, loadInvite, saveInvite, tidy } from './invite.ts';
 import { Session } from './session.ts';
 import { SETTINGS, SPOTS } from './state.ts';
-import type { Drawing, Settings, Spot } from './state.ts';
+import type { Drawing, Settings, Spot, Voice, WelcomeBridge } from './state.ts';
 
 const GATEWAY = process.env.DIVE_BASE_URL || 'https://argoai.top/dive/v1';
-const FEEDBACK = 'https://argoai.top/dive#feedback';
+const PAGE = 'https://argoai.top/dive';
+const FEEDBACK = `${PAGE}#feedback`;
 const BAR = { width: 580, height: 420 };
 /** The work goes on once the mouse has been still this long. */
 const STILL_MS = 1_400;
+/** An answer usually takes a second or two; after this long the connection is taken for lost. */
+const LOST_MS = 9_000;
 /** How long the robot takes to slide off the edge. */
 const LEAVE_MS = 450;
 const MIC_PAGE: Partial<Record<NodeJS.Platform, string>> = {
@@ -31,6 +34,11 @@ const MIC_PAGE: Partial<Record<NodeJS.Platform, string>> = {
 };
 const here = import.meta.dirname;
 const home = process.env.DIVE_HOME || join(homedir(), '.argo-dive');
+/** A screen full of photos is several times lighter this way, which is most of the wait on slow internet. */
+function lighten(full: Picture): Picture {
+  const data = nativeImage.createFromBuffer(Buffer.from(full.data, 'base64')).toJPEG(80).toString('base64');
+  return data && data.length < full.data.length ? { ...full, mimeType: 'image/jpeg', data } : full;
+}
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 function loadSettings(): Settings {
@@ -126,6 +134,7 @@ export async function start() {
     }
   }
 
+  let guide: BrowserWindow | null = null;
   let driver: Promise<Driver> | null = null;
   function control(): Promise<Driver> {
     driver ??= ensureDriver(home)
@@ -171,16 +180,23 @@ export async function start() {
     };
   }
 
+  /** Esc stops the work from any app, not only while the bar is in use. */
+  function stopKey(on: boolean) {
+    globalShortcut.unregister('Escape');
+    if (on) globalShortcut.register('Escape', () => session.escape());
+  }
+
   let current: Screen | null = null;
   let leaving: ReturnType<typeof setTimeout> | undefined;
   const session: Session = new Session(
-    async (task, hooks, signal) => {
+    async (task, hooks, signal, past) => {
       // Keys typed for the person must reach their app, not this bar.
       bar.blur();
       draw({ type: 'clear' });
-      const screen = new Screen(await control(), undefined, { pid: process.pid, aside });
+      const screen = new Screen(await control(), undefined, { pid: process.pid, aside, lighten });
       current = screen;
       const mouse = yieldMouse(signal);
+      stopKey(true);
       try {
         return await dive(
           task,
@@ -188,8 +204,9 @@ export async function start() {
           connect({
             baseUrl: GATEWAY,
             apiKey: key,
-            models: process.env.DIVE_MODEL?.split(',') ?? ['glm-5.3-flash', 'deepseek-v4.1-flash'],
-          }),
+            // The gateway picks the quickest AI itself; asking again is only for a connection that got lost.
+            models: process.env.DIVE_MODEL?.split(',') ?? ['argo-dive', 'argo-dive'],
+          }, process.env.DIVE_MODEL ? undefined : LOST_MS),
           {
             ...hooks,
             mark(marks) {
@@ -202,9 +219,14 @@ export async function start() {
             },
             event(event) {
               hooks.event?.(event);
-              if (event.type === 'acted') mouse.act(false);
+              if (event.type === 'acted') {
+                mouse.act(false);
+                stopKey(true);
+              }
               if (event.type === 'step') {
                 mouse.act(true);
+                // Dive's own Esc is for the app it works in.
+                if (event.actions.some((action) => action.do === 'keys' && /esc/i.test(action.keys))) stopKey(false);
                 draw({ type: 'clear' });
                 for (const action of event.actions) point(screen, action);
               }
@@ -212,9 +234,11 @@ export async function start() {
             },
           },
           signal,
+          past,
         );
       } finally {
         mouse.stop();
+        stopKey(false);
         current = null;
         if (signal.aborted) draw({ type: 'clear' });
         draw({ type: 'hide' });
@@ -234,11 +258,16 @@ export async function start() {
   let ears: Promise<UtilityProcess> | null = null;
   let final: ((words: string) => void) | null = null;
   function listen(): Promise<UtilityProcess> {
-    ears ??= ensureSpeech(home, (part) => session.loading(part))
+    const loading = (part: number | undefined) => {
+      session.loading(part);
+      guide?.webContents.send('loading', part);
+    };
+    ears ??= ensureSpeech(home, loading, settings.voice)
       .then((files) => {
         const child = utilityProcess.fork(join(here, 'ears.js'), [], { serviceName: 'Argo Dive voice' });
         child.on('message', ({ words, final: last }: FromEars) => {
           if (last) final?.(words);
+          else if (guide) guide.webContents.send('words', words);
           else session.heard(words);
         });
         child.on('exit', () => {
@@ -246,12 +275,13 @@ export async function start() {
           final?.('');
         });
         child.postMessage({ type: 'load', files } satisfies ToEars);
-        session.loading(undefined);
+        loading(undefined);
         return child;
       })
       .catch((error) => {
         ears = null;
-        session.loading(undefined);
+        loading(undefined);
+        final?.('');
         throw error;
       });
     return ears;
@@ -262,38 +292,55 @@ export async function start() {
     void listen().catch(() => session.mic(false));
     tell({ type: 'start' });
   }
+  /** Everything heard so far, once the last of it has been worked out. */
+  async function heard(quiet: boolean): Promise<string> {
+    if (!ears) return '';
+    const words = await new Promise<string>((resolve) => {
+      final = resolve;
+      tell({ type: 'finish', quiet });
+    });
+    final = null;
+    return words;
+  }
+  /** Changes how well Dive hears. The voice in use stays until the new one is ready. */
+  async function useVoice(voice: Voice, progress: (part: number | undefined) => void): Promise<boolean> {
+    try {
+      const files = await ensureSpeech(home, progress, voice);
+      keep({ voice });
+      tell({ type: 'load', files });
+      return true;
+    } catch {
+      return false;
+    } finally {
+      progress(undefined);
+    }
+  }
   function open() {
+    if (guide) {
+      guide.focus();
+      guide.webContents.send('called');
+      return;
+    }
+    if (!key || !settings.welcomed) return welcome();
     if (!current) settle();
     bar.show();
     bar.focus();
-    if (!key) return session.invite();
-    if (!settings.met) keep({ met: true });
     talk();
     session.open(true);
   }
 
-  async function letIn(typed: string) {
-    const code = tidy(typed);
-    const answer = await checkInvite(GATEWAY, code);
-    if (answer !== 'good') return session.invite(answer === 'bad' ? "That code didn't work" : "Argo Dive can't be reached. Check your internet.");
-    key = code;
-    await saveInvite(home, code).catch(() => {});
-    void listen().catch(() => {});
-    session.hello();
-  }
-
   /** The last words are worked out from everything that was said before they are used. */
-  async function submit(text: string) {
-    if (!key) return letIn(text);
-    if (!text && ears) {
-      const words = await new Promise<string>((resolve) => {
-        final = resolve;
-        tell({ type: 'finish' });
-      });
-      final = null;
+  async function submit(text: string, quiet: boolean) {
+    if (!text) {
+      const words = await heard(quiet);
       if (words) session.heard(words);
     }
     session.submit(text);
+  }
+
+  function allowMic() {
+    const page = MIC_PAGE[process.platform];
+    if (page) void shell.openExternal(page);
   }
 
   const fromBar = (name: string, act: (...args: never[]) => void) =>
@@ -301,7 +348,7 @@ export async function start() {
       if (event.sender === bar.webContents) act(...(args as never[]));
     });
   fromBar('open', open);
-  fromBar('submit', (text: string) => void submit(String(text)));
+  fromBar('submit', (text: string, quiet: unknown) => void submit(String(text), quiet === true));
   fromBar('confirm', (yes: boolean) => session.confirm(yes === true));
   fromBar('mic', (on: boolean) => {
     if (on) talk();
@@ -310,16 +357,12 @@ export async function start() {
   fromBar('typing', () => session.typing());
   fromBar('stop', () => session.stop());
   fromBar('close', () => {
-    if (key && !settings.met) keep({ met: true });
     session.close();
   });
   fromBar('again', () => session.again());
   fromBar('reading', (on: boolean) => session.reading(on === true));
   fromBar('deaf', (why: unknown) => session.deaf(why === 'blocked' ? 'blocked' : 'missing'));
-  fromBar('allow-mic', () => {
-    const page = MIC_PAGE[process.platform];
-    if (page) void shell.openExternal(page);
-  });
+  fromBar('allow-mic', allowMic);
   fromBar('drag', (dx: number, dy: number, drop: boolean) => {
     const from = corner(spot);
     const [x, y] = [Math.round(from.x + Number(dx)), Math.round(from.y + Number(dy))];
@@ -337,19 +380,83 @@ export async function start() {
     drawn = { x: area.x, y: area.y, w: area.width, h: area.height };
     if (process.platform !== 'darwin') bar.setShape([area]);
   });
-  ipcMain.on('ready', (event) => BrowserWindow.fromWebContents(event.sender)?.showInactive());
+  ipcMain.on('ready', (event) => {
+    // One Dive at a time: the small one waits while the introduction is open.
+    if (!guide || event.sender !== bar.webContents) BrowserWindow.fromWebContents(event.sender)?.showInactive();
+  });
   // On Linux the pointer cannot be seen through a layer that lets clicks pass, so notes there are put away from the bar.
   overlay.setIgnoreMouseEvents(true, { forward: true });
   ipcMain.on('grab', (event, on: unknown) => {
     if (event.sender === overlay.webContents) overlay.setIgnoreMouseEvents(on !== true, { forward: true });
   });
 
+  /** The introduction, and the only way in: nothing runs until it has been through. */
+  function welcome() {
+    if (guide) return guide.focus();
+    session.close();
+    const window = new BrowserWindow({
+      width: 780,
+      height: 540,
+      useContentSize: true,
+      resizable: false,
+      maximizable: false,
+      fullscreenable: false,
+      autoHideMenuBar: true,
+      title: 'Argo Dive',
+      backgroundColor: '#fffaf4',
+      webPreferences: { preload: join(here, 'preload.cjs') },
+    });
+    guide = window;
+    bar.hide();
+    window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+    window.webContents.on('will-navigate', (event) => event.preventDefault());
+    window.on('closed', () => {
+      guide = null;
+      if (key) bar.showInactive();
+      // Closed early by someone who is already let in: they have seen enough.
+      if (key && !settings.welcomed) keep({ welcomed: true });
+    });
+    void window.loadFile(join(here, 'page.html'), { hash: 'welcome' });
+  }
+  const guided: { [K in keyof WelcomeBridge]?: (...args: never[]) => unknown } = {
+    load: () => ({ letIn: Boolean(key), settings }),
+    letIn: async (typed: string) => {
+      const code = tidy(String(typed));
+      const answer = await checkInvite(GATEWAY, code);
+      if (answer !== 'good') return answer;
+      key = code;
+      await saveInvite(home, code).catch(() => {});
+      void listen().catch(() => {});
+      return answer;
+    },
+    getCode: () => void shell.openExternal(PAGE),
+    talk: () => {
+      talk();
+      return listen().then(() => true, () => false);
+    },
+    sound: (samples: Float32Array) => tell({ type: 'sound', samples }),
+    heard: (quiet: unknown) => heard(quiet === true),
+    allowMic,
+    voice: (voice: unknown) => useVoice(voice === 'large' ? 'large' : 'small', (part) => guide?.webContents.send('loading', part)),
+    finish: (task: string) => {
+      if (!key) return;
+      keep({ welcomed: true });
+      guide?.close();
+      settle();
+      if (task) session.submit(String(task));
+      else session.close();
+    },
+  };
+  ipcMain.handle('welcome', (event, name: keyof WelcomeBridge, ...args) =>
+    event.sender === guide?.webContents ? guided[name]?.(...(args as never[])) : undefined,
+  );
+
   let panel: BrowserWindow | null = null;
   function openSettings() {
     if (panel) return panel.focus();
     panel = new BrowserWindow({
       width: 420,
-      height: 470,
+      height: 527,
       useContentSize: true,
       resizable: false,
       maximizable: false,
@@ -372,6 +479,7 @@ export async function start() {
     if (event.sender !== panel?.webContents) return false;
     if (typeof change.atLogin === 'boolean') app.setLoginItemSettings({ openAtLogin: change.atLogin });
     if (typeof change.autoSend === 'boolean') keep({ autoSend: change.autoSend });
+    if (change.voice === 'small' || change.voice === 'large') return useVoice(change.voice, (part) => panel?.webContents.send('loading', part));
     if (typeof change.microphone === 'string') keep({ microphone: change.microphone });
     if (typeof change.shortcut !== 'string') return true;
     const before = settings.shortcut;
@@ -395,6 +503,7 @@ export async function start() {
     tray.setContextMenu(
       Menu.buildFromTemplate([
         { label: 'Talk to Dive', accelerator: settings.shortcut, click: open },
+        { label: 'How Dive works', click: welcome },
         { label: 'Settings', click: openSettings },
         { label: 'Give feedback', click: () => void shell.openExternal(FEEDBACK) },
         { type: 'separator' },
@@ -414,9 +523,8 @@ export async function start() {
   shortcut(settings.shortcut);
   bar.webContents.send('settings', settings);
   put(settings.spot);
-  if (!key) session.invite();
-  else if (!settings.met) session.hello();
-  else session.close();
+  session.close();
+  if (!key || !settings.welcomed) welcome();
   app.on('second-instance', open);
   app.on('will-quit', () => {
     globalShortcut.unregisterAll();
@@ -429,5 +537,6 @@ export async function start() {
   if (key && !process.env.DIVE_API_KEY && (await checkInvite(GATEWAY, key)) === 'bad') {
     key = '';
     forgetInvite(home);
+    welcome();
   }
 }

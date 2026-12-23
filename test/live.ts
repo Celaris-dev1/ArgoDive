@@ -6,7 +6,7 @@ import { spawn } from 'node:child_process';
 import { mkdir, mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { openBar, shoot } from './bar.ts';
+import { meet, openBar, shoot } from './bar.ts';
 
 const program = process.argv[2];
 const code = process.env.DIVE_TEST_CODE;
@@ -18,12 +18,11 @@ const child = spawn(program, ['--remote-debugging-port=9333', ...(process.platfo
   env: { ...env, DIVE_HOME: home, DIVE_DEBUG: '1' },
   stdio: 'inherit',
 });
-const jobs = (process.env.DIVE_TEST_JOBS ?? 'Open Notepad and write a two sentence thank-you note to Ada|Show me how to change the font in Notepad|Open example.com in the browser and tell me the heading on the page|Work out 45 times 12 in the calculator').split('|');
+const jobs = (process.env.DIVE_TEST_JOBS ?? 'Open Notepad and write a two sentence thank-you note to Ada|Show me how to change the font in Notepad|Open example.com in the browser and tell me the heading on the page|Work out 45 times 12 in the calculator|Now divide that by 5|What was the first sum I asked for?').split('|');
 let failed = 0;
 const bar = await openBar();
-await bar.mode('invite');
-await bar.enter(code);
-await bar.mode('hello');
+await meet(code);
+await bar.mode('rest');
 for (const [i, job] of jobs.entries()) {
   const from = performance.now();
   await bar.run(`document.querySelector('.face').click()`);

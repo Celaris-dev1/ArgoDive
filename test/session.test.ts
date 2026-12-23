@@ -27,6 +27,41 @@ describe('session', () => {
     expect(now()).toMatchObject({ mode: 'done', text: 'Did: open my email' });
   });
 
+  test('remembers the last requests, and forgets them after a long break', async () => {
+    const past: unknown[] = [];
+    const { session } = talk(async (task, hooks, _, before) => {
+      past.push(before);
+      hooks.event?.({ type: 'step', saying: 'Writing', actions: [], thinkMs: 0 });
+      return { ok: true, text: `Did: ${task}`, steps: 1 };
+    });
+    const clock = jest.spyOn(Date, 'now');
+    session.submit('write a note');
+    await tick();
+    session.submit('make it shorter');
+    await tick();
+    clock.mockReturnValue(performance.timeOrigin + performance.now() + 60 * 60_000);
+    session.submit('open my email');
+    await tick();
+    clock.mockRestore();
+    expect(past).toEqual([[], [{ asked: 'write a note', did: 'Writing', answer: 'Did: write a note' }], []]);
+  });
+
+  test('Esc puts a correction away first, then stops the work', async () => {
+    let stopped = false;
+    const { session, now } = talk(async (_, __, signal) => {
+      await new Promise((resolve) => signal.addEventListener('abort', resolve));
+      stopped = true;
+      return { ok: true, text: '', steps: 1 };
+    });
+    session.submit('book a table');
+    session.open(true);
+    session.escape();
+    expect(now()).toMatchObject({ mode: 'working', input: false });
+    session.escape();
+    await tick();
+    expect(stopped).toBe(true);
+  });
+
   test('takes a spoken yes, and treats an unclear answer as a no that Dive still hears', async () => {
     const answers: unknown[] = [];
     const { session, now } = talk(async (_, hooks) => {

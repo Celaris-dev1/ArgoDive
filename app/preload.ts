@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron';
-import type { BarBridge, BarState, Drawing, Settings, SettingsBridge, Spot } from './state.ts';
+import type { BarBridge, BarState, Drawing, Settings, SettingsBridge, Spot, WelcomeBridge } from './state.ts';
 
 const send =
   (name: string) =>
@@ -28,10 +28,30 @@ const bar: BarBridge = {
 const settings: SettingsBridge = {
   load: () => ipcRenderer.invoke('settings'),
   save: (change) => ipcRenderer.invoke('save', change),
+  onLoading: (listener) => void ipcRenderer.on('loading', (_, part: number | undefined) => listener(part)),
+};
+const ask =
+  (name: keyof WelcomeBridge) =>
+  (...args: unknown[]) =>
+    ipcRenderer.invoke('welcome', name, ...args);
+const welcome: WelcomeBridge = {
+  load: ask('load') as WelcomeBridge['load'],
+  letIn: ask('letIn') as WelcomeBridge['letIn'],
+  getCode: ask('getCode'),
+  talk: ask('talk') as WelcomeBridge['talk'],
+  sound: ask('sound'),
+  heard: ask('heard') as WelcomeBridge['heard'],
+  allowMic: ask('allowMic'),
+  voice: ask('voice') as WelcomeBridge['voice'],
+  onWords: (listener) => void ipcRenderer.on('words', (_, words: string) => listener(words)),
+  onLoading: settings.onLoading,
+  onCalled: (listener) => void ipcRenderer.on('called', () => listener()),
+  finish: ask('finish'),
 };
 contextBridge.exposeInMainWorld('dive', {
   bar,
   settings,
+  welcome,
   mac: process.platform === 'darwin',
   grab: send('grab'),
   onDraw: (listener: (drawing: Drawing) => void) => void ipcRenderer.on('draw', (_, drawing: Drawing) => listener(drawing)),

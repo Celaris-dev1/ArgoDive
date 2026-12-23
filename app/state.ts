@@ -1,10 +1,11 @@
 import type { Mark } from '../src/engine.ts';
 import type { Rect } from '../src/screen.ts';
+import type { Voice } from '../src/speech.ts';
 
-export type { Mark, Rect };
+export type { Mark, Rect, Voice };
 
 /** What the bar shows. The main process decides it; the page only draws it. */
-export type Mode = 'rest' | 'invite' | 'hello' | 'ready' | 'working' | 'asking' | 'confirm' | 'done' | 'failed';
+export type Mode = 'rest' | 'ready' | 'working' | 'asking' | 'confirm' | 'done' | 'failed';
 
 export interface BarState {
   mode: Mode;
@@ -46,10 +47,12 @@ export interface Settings {
   microphone: string;
   /** A pause sends what was said; otherwise the person sends it. */
   autoSend: boolean;
-  /** The first greeting has been seen. */
-  met: boolean;
+  /** How well Dive hears: the larger voice is more accurate and a bigger download. */
+  voice: Voice;
+  /** The introduction has been finished. */
+  welcomed: boolean;
 }
-export const SETTINGS: Settings = { shortcut: 'Control+Shift+Space', spot: 'bottom', microphone: '', autoSend: true, met: false };
+export const SETTINGS: Settings = { shortcut: 'Control+Shift+Space', spot: 'bottom', microphone: '', autoSend: true, voice: 'small', welcomed: false };
 
 export interface BarBridge {
   onState(listener: (state: BarState) => void): void;
@@ -58,8 +61,8 @@ export interface BarBridge {
   onSettings(listener: (settings: Settings) => void): void;
   onSpot(listener: (spot: Spot) => void): void;
   open(): void;
-  /** Words typed or, when `text` is empty, everything heard so far. */
-  submit(text: string): void;
+  /** Words typed or, when `text` is empty, everything heard so far. `quiet` when a pause ended it. */
+  submit(text: string, quiet?: boolean): void;
   confirm(yes: boolean): void;
   mic(on: boolean): void;
   deaf(why: 'blocked' | 'missing'): void;
@@ -84,6 +87,31 @@ export interface SettingsBridge {
   load(): Promise<Settings & { atLogin: boolean }>;
   /** False when another program already has the shortcut. */
   save(change: Partial<Settings & { atLogin: boolean }>): Promise<boolean>;
+  /** How much of the larger voice has arrived, 0 to 1. */
+  onLoading(listener: (part: number | undefined) => void): void;
+}
+
+/** The introduction: what Dive is, what it may do, and whether it hears the person. */
+export interface WelcomeBridge {
+  load(): Promise<{ letIn: boolean; settings: Settings }>;
+  /** Tries an invite code. */
+  letIn(code: string): Promise<'good' | 'bad' | 'offline'>;
+  /** Opens the page that gives out codes. */
+  getCode(): void;
+  /** Starts listening. False when the voice could not be downloaded. */
+  talk(): Promise<boolean>;
+  sound(samples: Float32Array): void;
+  /** Everything that was heard. `quiet` when a pause ended it. */
+  heard(quiet: boolean): Promise<string>;
+  allowMic(): void;
+  /** False when the larger voice could not be downloaded. */
+  voice(voice: Voice): Promise<boolean>;
+  onWords(listener: (words: string) => void): void;
+  onLoading(listener: (part: number | undefined) => void): void;
+  /** The person pressed the shortcut. */
+  onCalled(listener: () => void): void;
+  /** Closes the introduction, with something to do first when the person picked it. */
+  finish(task: string): void;
 }
 
 /** `Control+Shift+Space` as it is printed on the keys. */
