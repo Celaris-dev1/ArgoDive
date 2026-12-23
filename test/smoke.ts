@@ -50,7 +50,7 @@ try {
   const written = look;
   ({ report, look } = await timed('menu', () =>
     screen.act([
-      { do: 'menu', path: ['Edit', process.platform === 'win32' ? 'Select All' : 'Select all'] },
+      { do: 'menu', path: ['Edit', 'Select All'] },
       { do: 'type', text: 'Typed over it' },
     ]),
   ));

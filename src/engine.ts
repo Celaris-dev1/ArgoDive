@@ -60,7 +60,7 @@ const ACT: Tool = {
                 type: 'string',
                 enum: ['click', 'type', 'set', 'keys', 'menu', 'scroll', 'open', 'window', 'wait'],
                 description:
-                  'type: add text where the cursor is, or in n. set: replace all text in n. keys: press keys such as enter or ctrl+l. menu: run an item of the window's menu bar by its path. open: start an app or a web address. window: switch to an open window by title.',
+                  'type: add text where the cursor is, or in n. set: replace all text in n. keys: press keys such as enter or ctrl+l. menu: run an item of the menu bar by its path. open: start an app or a web address. window: switch to an open window by title.',
               },
               n: { type: 'integer', description: 'Number of the target.' },
               x: { type: 'number' },

@@ -36,6 +36,9 @@ export type Action =
   | { do: 'window'; title: string }
   | { do: 'wait'; ms?: number };
 
+/** Keys that act on the cursor or the selection must be real ones; quiet typing inserts beside a selection. */
+const REAL_KEYS = { delivery_mode: 'foreground' };
+
 interface Step {
   tool: string;
   args: Record<string, unknown>;
@@ -47,6 +50,7 @@ const MAX_PICTURE_SIDE = 1280;
 /** An app that has not redrawn yet gets one more moment before we say nothing changed. */
 const SETTLE_MS = 350;
 const OPEN_WAIT_MS = 8_000;
+const DRAW_WAIT_MS = 3_000;
 
 const sleep = (ms: number, signal?: AbortSignal) =>
   new Promise<void>((resolve, reject) => {
@@ -229,6 +233,7 @@ export class Screen {
       this.popup = null;
       look = await this.look(signal);
     }
+    if (look.window && !known.has(look.window.id)) look = await this.drawn(look, signal);
     if (same(before, look)) {
       await sleep(SETTLE_MS, signal);
       look = await this.look(signal);
@@ -247,6 +252,19 @@ export class Screen {
     }
     if (same(before, look)) notes.push('Nothing changed on the screen.');
     return { report: notes.filter(Boolean).join(' ') || 'Done.', look };
+  }
+
+  /** A new window shows up before its contents do; waits until two looks in a row agree. */
+  private async drawn(look: Look, signal?: AbortSignal): Promise<Look> {
+    const deadline = Date.now() + DRAW_WAIT_MS;
+    let latest = look;
+    while (Date.now() < deadline) {
+      await sleep(120, signal);
+      const next = await this.look(signal);
+      if (/\[\d+\] /.test(next.tree) && next.tree === latest.tree) return next;
+      latest = next;
+    }
+    return latest;
   }
 
   private run(steps: readonly Step[], signal?: AbortSignal): Promise<DriverResult> {
@@ -293,15 +311,15 @@ export class Screen {
       case 'type':
         return {
           tool: 'type_text',
-          args: { text: action.text, ...(action.n !== undefined ? { element_token: this.token(action.n) } : {}) },
+          args: { text: action.text, ...(action.n !== undefined ? { element_token: this.token(action.n) } : REAL_KEYS) },
         };
       case 'set':
         return { tool: 'set_value', args: { element_token: this.token(action.n), value: action.text } };
       case 'keys': {
         const keys = action.keys.split('+').map((key) => key.trim().toLowerCase()).filter(Boolean);
         return keys.length > 1
-          ? { tool: 'hotkey', args: { keys } }
-          : { tool: 'press_key', args: { key: keys[0] ?? action.keys } };
+          ? { tool: 'hotkey', args: { keys, ...REAL_KEYS } }
+          : { tool: 'press_key', args: { key: keys[0] ?? action.keys, ...REAL_KEYS } };
       }
       case 'scroll':
         return {
