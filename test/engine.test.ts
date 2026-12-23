@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { dive, headStart, toAction } from '../src/engine.ts';
 import type { Ask, Message } from '../src/model.ts';
-import { replaces } from '../src/safety.ts';
+import { overwrites, replaces } from '../src/safety.ts';
 import { Screen } from '../src/screen.ts';
 import { fakeComputer } from './fakes.ts';
 
@@ -365,4 +365,13 @@ test('actions missing what they need are refused', () => {
   expect(toAction({ do: 'set', text: 'a' })).toBeNull();
   expect(toAction({ do: 'explode' })).toBeNull();
   expect(toAction({ do: 'click', x: 4, y: 5, count: 9 })).toEqual({ do: 'click', x: 4, y: 5, count: 3 });
+});
+
+test('ctrl+a in the address bar is not about the page under it', () => {
+  const page = { label: 'document "News" value="Long story"', height: 600 };
+  const bar = { label: 'edit "Address and search bar" value="old.com"', height: 30 };
+  const actions = [{ do: 'click' as const, n: 4 }, { do: 'keys' as const, keys: 'ctrl+a' }, { do: 'type' as const, text: 'example.com' }];
+  expect(overwrites(actions, [page, bar], (n) => (n === 4 ? bar : page), [])).toBe(false);
+  expect(overwrites([{ do: 'click', n: 5 }, ...actions.slice(1)], [page, bar], () => page, [])).toBe(true);
+  expect(overwrites(actions.slice(1), [page, bar], () => bar, [])).toBe(true);
 });

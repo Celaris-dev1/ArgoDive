@@ -10,6 +10,12 @@ files:
 # The voice engine is made of real files that Windows has to load by itself.
 asarUnpack:
   - node_modules/sherpa-onnx-*/**
+# Where the installed app looks for newer versions.
+publish:
+  provider: github
+  owner: Celaris-dev1
+  repo: ArgoDive
+  releaseType: prerelease
 electronLanguages: [en-US]
 win:
   target: nsis

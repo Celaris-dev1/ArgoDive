@@ -8,6 +8,7 @@ import { startDriver } from '../src/driver.ts';
 import type { Driver } from '../src/driver.ts';
 import { dive, headStart } from '../src/engine.ts';
 import type { Head } from '../src/engine.ts';
+import { makeFolder } from '../src/folders.ts';
 import { ensureDriver } from '../src/install.ts';
 import { complete } from '../src/instant.ts';
 import { connect } from '../src/model.ts';
@@ -19,6 +20,7 @@ import { checkInvite, forgetInvite, loadInvite, saveInvite, tidy } from './invit
 import { Session } from './session.ts';
 import { SETTINGS, SPOTS } from './state.ts';
 import type { Drawing, Settings, Spot, Voice, WelcomeBridge } from './state.ts';
+import { keepUpdated } from './update.ts';
 
 const GATEWAY = process.env.DIVE_BASE_URL || 'https://argoai.top/dive/v1';
 const PAGE = 'https://argoai.top/dive';
@@ -190,7 +192,7 @@ export async function start() {
     if (on) globalShortcut.register('Escape', () => session.escape());
   }
 
-  const view = (driver: Driver) => new Screen(driver, undefined, { pid: process.pid, aside, lighten, folders });
+  const view = (driver: Driver) => new Screen(driver, undefined, { pid: process.pid, aside, lighten, folders, makeFolder: (path) => makeFolder(path, places, app.getPath('home')) });
   const model = () =>
     connect(
       // The gateway picks the quickest AI itself; asking again is only for a connection that got lost.
@@ -199,6 +201,7 @@ export async function start() {
     );
   /** Without the person's name in it: Windows fills that in itself. */
   const at = (name: 'desktop' | 'documents' | 'downloads') => app.getPath(name).replace(app.getPath('home'), process.platform === 'win32' ? '%USERPROFILE%' : '~');
+  const places = { desktop: app.getPath('desktop'), documents: app.getPath('documents'), downloads: app.getPath('downloads') };
   const folders = `The person's folders: Desktop is ${at('desktop')}, Documents is ${at('documents')}, Downloads is ${at('downloads')}. When saving or opening a file, put the whole path in the file name box, and press enter.`;
   /** What was begun while the person was still finishing the sentence. */
   let head: (Head & { stop: AbortController; at: number }) | null = null;
@@ -530,6 +533,14 @@ export async function start() {
 
   const tray = new Tray(nativeImage.createFromPath(join(here, 'tray.png')));
   tray.setToolTip('Argo Dive');
+  let newer = false;
+  const restart = keepUpdated(
+    () => {
+      newer = true;
+      menu();
+    },
+    () => !session.resting || guide !== null,
+  );
   const menu = () =>
     tray.setContextMenu(
       Menu.buildFromTemplate([
@@ -538,7 +549,8 @@ export async function start() {
         { label: 'Settings', click: openSettings },
         { label: 'Give feedback', click: () => void shell.openExternal(FEEDBACK) },
         { type: 'separator' },
-        { label: 'Quit', role: 'quit' },
+        ...(newer ? [{ label: 'Restart to update', click: restart }] : []),
+        { label: 'Quit', role: 'quit' as const },
       ]),
     );
   menu();

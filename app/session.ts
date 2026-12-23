@@ -123,6 +123,11 @@ export class Session {
     void this.start(text);
   }
 
+  /** Nothing is going on or being shown. */
+  get resting(): boolean {
+    return this.state.mode === 'rest';
+  }
+
   /** What a head start may lean on; null while something else is going on. */
   ahead(): readonly Turn[] | null {
     if (this.running || this.agree || this.answer || this.state.mode !== 'ready' || !this.state.mic) return null;

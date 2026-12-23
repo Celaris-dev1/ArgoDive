@@ -1,5 +1,6 @@
 /** Looks at one window at a time: its picture plus the numbered list of everything that can be used. */
 import { DriverError, resultText } from './driver.ts';
+import { MADE } from './folders.ts';
 import { isTerminal } from './safety.ts';
 import type { Driver, DriverResult } from './driver.ts';
 
@@ -10,6 +11,8 @@ export interface Window {
   id: number;
   /** How much of the screen it takes; small ones are pop-ups. */
   area: number;
+  /** Put away to the taskbar. */
+  away?: true;
 }
 
 export interface Picture {
@@ -49,6 +52,7 @@ export type Action =
   | { do: 'scroll'; direction: 'up' | 'down' | 'left' | 'right'; amount?: number; n?: number }
   | { do: 'open'; name: string }
   | { do: 'window'; title: string }
+  | { do: 'folder'; path: string }
   | { do: 'screen' }
   | { do: 'see' }
   | { do: 'wait'; ms?: number };
@@ -65,6 +69,8 @@ interface Step {
   args: Record<string, unknown>;
 }
 
+/** Windows keeps a window that was put away far outside every screen. */
+const FAR_AWAY = -30_000;
 const MAX_ELEMENTS = 400;
 const MAX_TREE_CHARS = 30_000;
 const MAX_PICTURE_SIDE = 1280;
@@ -114,7 +120,7 @@ export class Screen {
     private readonly driver: Driver,
     /** Windows Dive must not use, such as the terminal it was started from. */
     private hidden: ReadonlySet<number> = new Set(),
-    readonly own: { /** Where the person keeps things, for the model. */ folders?: string; pid?: number; lighten?: Lighten; aside?: <T>(look: () => Promise<T>) => Promise<T> } = {},
+    readonly own: { /** Where the person keeps things, for the model. */ folders?: string; makeFolder?: (path: string) => Promise<string>; pid?: number; lighten?: Lighten; aside?: <T>(look: () => Promise<T>) => Promise<T> } = {},
   ) {}
 
   private async call(tool: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<DriverResult> {
@@ -138,6 +144,7 @@ export class Screen {
       .filter((row) => Number(row.layer ?? 0) === 0 && !this.hidden.has(Number(row.window_id)) && Number(row.pid) !== this.own.pid)
       .sort(
         (a, b) =>
+          Number(isAway(a.bounds)) - Number(isAway(b.bounds)) ||
           Number(Boolean(b.is_on_screen)) - Number(Boolean(a.is_on_screen)) ||
           Number(b.z_index ?? 0) - Number(a.z_index ?? 0),
       )
@@ -147,6 +154,7 @@ export class Screen {
         pid: Number(row.pid),
         id: Number(row.window_id),
         area: size(row.bounds),
+        ...(isAway(row.bounds) ? { away: true as const } : {}),
       }));
   }
 
@@ -260,6 +268,12 @@ export class Screen {
         return;
       }
       if (!this.current) throw new DriverError('No window is open.');
+      if (this.current.away) {
+        await this.toFront(signal);
+        this.current = { ...this.current, away: undefined };
+        // Everything in it has moved, so only keys and typing can go ahead without another look.
+        if (steps.some(({ args }) => 'element_token' in args || 'x' in args)) throw new DriverError(WAS_AWAY);
+      }
       const batch = steps;
       steps = [];
       sent = batch;
@@ -289,6 +303,13 @@ export class Screen {
       try {
         // The engine sends the picture with the next look; nothing happens on the screen.
         if (action.do === 'see') continue;
+        if (action.do === 'folder') {
+          await flush();
+          if (stopped) break;
+          if (!this.own.makeFolder) throw new DriverError('Folders cannot be made that way here.');
+          notes.push(await this.own.makeFolder(action.path));
+          continue;
+        }
         if (action.do === 'menu') {
           await flush();
           if (!stopped) await this.menu(action.path, signal);
@@ -370,7 +391,8 @@ export class Screen {
         }
       }
     }
-    const still = same(before, look);
+    // A folder is made without anything having to show it.
+    const still = same(before, look) && !notes.includes(MADE);
     if (still) notes.push('Nothing changed on the screen.');
     return { report: notes.filter(Boolean).join(' ') || 'Done.', look, stuck: still || stopped };
   }
@@ -408,6 +430,10 @@ export class Screen {
       keys.length > 1
         ? this.call('hotkey', { keys, scope: 'desktop' }, signal)
         : this.call('press_key', { key: keys[0], scope: 'desktop' }, signal);
+    if (/window_minimized/.test(refusal)) {
+      await this.toFront(signal);
+      throw new DriverError(WAS_AWAY);
+    }
     if (NO_QUIET_KEYS.test(refusal) && (step.tool === 'hotkey' || step.tool === 'press_key')) {
       await this.toFront(signal);
       await press(Array.isArray(step.args.keys) ? (step.args.keys as string[]) : [String(step.args.key)]);
@@ -448,7 +474,7 @@ export class Screen {
     return `${this.snapshot}:${n}`;
   }
 
-  private step(action: Exclude<Action, { do: 'menu' | 'open' | 'window' | 'screen' | 'see' | 'wait' }>): Step {
+  private step(action: Exclude<Action, { do: 'folder' | 'menu' | 'open' | 'window' | 'screen' | 'see' | 'wait' }>): Step {
     switch (action.do) {
       case 'click': {
         const at =
@@ -562,6 +588,7 @@ function needsNoLook(action: Action): boolean {
 
 /** Some apps show their picture but do not say what is in it. */
 const NO_NUMBERS = 'This window gives no numbers. Point with x and y from the picture, or press keys.';
+const WAS_AWAY = 'That window had been put away. It is open again now; use the newest list.';
 const plain = (message: string) => (message.includes('has no rows') ? NO_NUMBERS : message);
 
 function rect(value: unknown): Rect | null {
@@ -569,6 +596,8 @@ function rect(value: unknown): Rect | null {
   const [x, y, w, h] = [v.x, v.y, v.w ?? v.width, v.h ?? v.height].map(Number) as [number, number, number, number];
   return [x, y, w, h].every(Number.isFinite) && w > 0 && h > 0 ? { x, y, w, h } : null;
 }
+
+const isAway = (bounds: unknown) => Number((bounds as Record<string, unknown> | undefined)?.x) <= FAR_AWAY;
 
 function size(bounds: unknown): number {
   const box = rect({ x: 0, y: 0, ...(bounds as object) });

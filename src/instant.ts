@@ -78,6 +78,8 @@ const KEYS: Record<string, string> = {
 /** The steps of a request, or null when the AI should read it. `rows` are the parts of the window that is open now. */
 export function instant(request: string, rows: readonly { n: number; label: string }[]): Step[] | null {
   const text = clean(request);
+  const folder = newFolder(text);
+  if (folder) return [folder];
   if (!text || text.length > 120 || UNSURE.test(text)) return null;
   // "type salt and pepper" is one thing to type.
   const whole = one(text, rows);
@@ -151,6 +153,15 @@ function one(text: string, rows: readonly { n: number; label: string }[]): Step 
     return { saying: `Opening ${name}`, actions: [{ do: 'open', name }], said: `${title(name)} is open.` };
   }
   return null;
+}
+
+/** "Make a folder on my desktop called Trip". The name is taken as it was said, so only when it is short and comes last. */
+function newFolder(text: string): Step | null {
+  const found = /^(?:make|create|add)(?: me)? (?:a |another )?(?:new |empty )*folder (?:on|in|inside)(?: my| the)? (desktop|documents|downloads)(?: folder)?,? (?:called|named|with the name) ["'“]?([\w][\w '&().-]{0,59}?)["'”]?$/i.exec(text);
+  const [, place = '', name = ''] = found ?? [];
+  // "called Trip and put my photos in it" is more than a name.
+  if (!found || name.split(' ').length > 5 || /\b(?:and|then) (?:open|put|move|copy|save|add|make|create|delete|write|go|send)\b/i.test(name)) return null;
+  return { saying: `Making the folder ${name}`, actions: [{ do: 'folder', path: `${title(place.toLowerCase())}/${name}` }], said: `Made the folder "${name}" in ${title(place.toLowerCase())}.` };
 }
 
 /** A button by the name written on it, when there is exactly one. */

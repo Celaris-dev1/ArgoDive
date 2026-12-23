@@ -3,8 +3,8 @@ import type { Driver, DriverResult } from '../src/driver.ts';
 /** A one-window computer: a text box and the buttons Save, Send and a password field. */
 export function fakeComputer({ document = false, rich = false } = {}) {
   const calls: { tool: string; args: Record<string, unknown> }[] = [];
-  const state = { value: '', saved: false, looks: 0, extraWindow: false, ignoresQuietTyping: false, likeNotepad: false, front: 1, selected: false };
-  const row = (id: number, title: string) => ({ app_name: 'Notes', title, pid: 7, window_id: id, z_index: id, is_on_screen: true });
+  const state = { value: '', saved: false, looks: 0, extraWindow: false, ignoresQuietTyping: false, likeNotepad: false, front: 1, selected: false, away: false };
+  const row = (id: number, title: string) => ({ app_name: 'Notes', title, pid: 7, window_id: id, z_index: id, is_on_screen: true, bounds: { x: id === 1 && state.away ? -32000 : 10, y: 10, width: 400, height: 300 } });
   const driver: Driver = {
     async call(tool, args = {}): Promise<DriverResult> {
       calls.push({ tool, args });
@@ -18,6 +18,7 @@ export function fakeComputer({ document = false, rich = false } = {}) {
             : `- [0] ${document ? 'Document' : 'text'} "" value="${state.value}"\n- [1] push button "Save"\n- [2] push button "Send"\n- [3] text "Password"${rich ? Array.from({ length: 8 }, (_, i) => `\n- [${i + 4}] button "Tool ${i}"`).join('') : ''}`;
         return { content: [{ type: 'image', mimeType: 'image/png', data: 'AAAA' }], structuredContent: { screenshot_width: 100, screenshot_height: 80, snapshot_id: `s${String(state.looks).padStart(8, '0')}`, tree_markdown: tree, elements: [{ element_index: 1, frame: { x: 10, y: 60, w: 80, h: 30 } }] } };
       }
+      if (tool === 'bring_to_front') state.away = false;
       if (tool === 'run_steps') {
         const steps = args.steps as { tool: string; args: Record<string, unknown> }[];
         const done: { ok: boolean; message?: string }[] = [];

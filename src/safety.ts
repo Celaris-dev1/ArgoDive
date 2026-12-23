@@ -63,7 +63,11 @@ export function overwrites(
   const after = all < 0 ? [] : actions.slice(all + 1);
   const typed = after.map((action) => (action.do === 'type' ? action.text : '')).join('');
   const wiped = typed !== '' || after.some((action) => action.do === 'keys' && WIPES.test(action.keys.replace(/\s/g, '')));
-  return actions.some((action) => action.do === 'set' && loses(row(action.n), action.text)) || (wiped && rows.some((each) => loses(each, typed)));
+  // After a click in a one-line box, such as the address bar, ctrl+a is about that box and not about the page.
+  const clicked = actions.slice(0, Math.max(all, 0)).findLast((action) => action.do !== 'wait');
+  const box = clicked?.do === 'click' && clicked.n !== undefined ? row(clicked.n) : null;
+  const inBox = box && /^(?:edit|text|combo ?box)\b/i.test(box.label);
+  return actions.some((action) => action.do === 'set' && loses(row(action.n), action.text)) || (wiped && (inBox ? [box] : rows).some((each) => loses(each, typed)));
 }
 
 /** What the button itself says. Its description often mentions risky words in passing, such as "clears the entry". */
