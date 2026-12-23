@@ -30,6 +30,12 @@ jobs:
       - name: Use it
         shell: pwsh
         run: bun test/installed.ts "$env:LOCALAPPDATA\Programs\argo-dive\Argo Dive.exe"
+      - name: Skip the browser's welcome screens
+        if: inputs.code != ''
+        shell: pwsh
+        run: |
+          New-Item -Force HKLM:\SOFTWARE\Policies\Microsoft\Edge | Out-Null
+          Set-ItemProperty HKLM:\SOFTWARE\Policies\Microsoft\Edge HideFirstRunExperience 1
       - name: Hide the code
         if: inputs.code != ''
         shell: pwsh

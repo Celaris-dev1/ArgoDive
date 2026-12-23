@@ -20,6 +20,12 @@ jobs:
       - run: bun install --frozen-lockfile
       - run: bun run typecheck
       - run: bun test
+      - name: Skip the browser's welcome screens
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          New-Item -Force HKLM:\SOFTWARE\Policies\Microsoft\Edge | Out-Null
+          Set-ItemProperty HKLM:\SOFTWARE\Policies\Microsoft\Edge HideFirstRunExperience 1
       - name: Use a real window
         if: runner.os == 'Windows'
         run: bun test/smoke.ts

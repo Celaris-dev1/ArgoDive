@@ -74,6 +74,14 @@ try {
     console.log(report, describe(look));
     if (!look.tree.includes('Replaced twice') || look.tree.includes('once')) failed ||= 'The shortcut did not work.';
   }
+  if (process.platform === 'win32') {
+    const site = Bun.serve({ port: 0, fetch: () => new Response('<title>Dive test page</title><h1>A page made for Dive</h1>', { headers: { 'content-type': 'text/html' } }) });
+    ({ report, look } = await timed('browser', () => screen.act([{ do: 'open', name: `http://127.0.0.1:${site.port}/` }])));
+    console.log(report, describe(look));
+    console.log(JSON.stringify((await real.call('list_windows')).structuredContent?.windows, null, 1));
+    if (!look.tree.includes('A page made for Dive')) failed ||= 'The web page was not the window in use.';
+    await site.stop(true);
+  }
   look = written;
   if (!look.picture) failed = 'There was no picture of the window.';
   // Notepad does not list its text, but marks its title once there is some.
