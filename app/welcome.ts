@@ -18,10 +18,10 @@ const SKILLS = [
 ];
 const RULES = [
   ['I can use any app you have open', 'I click, type and open things, as if I sat at your keyboard.'],
-  ['I ask before I send, pay, delete or install', 'I wait for your yes. I can still make mistakes, so keep an eye on me.'],
+  ['I ask before I send, pay, delete or install', 'I wait for your yes. I still make mistakes, so watch me.'],
   ['Passwords and card numbers are yours', 'I stop and let you type them.'],
   ['You can stop me at any moment', 'Press Esc. Moving your mouse makes me wait.'],
-  ['My AI sees pictures of your screen', "Mostly the app I'm in, and only while I work. Recordings of your voice stay on this computer."],
+  ['My AI sees pictures of your screen', 'Only while I work. Your voice recordings stay on this computer.'],
 ];
 const rows = (items: string[][], quote: boolean) =>
   items.map(([title, text]) => `<li><b>${title}</b><span class="${quote ? 'quote' : ''}">${text}</span></li>`).join('');
