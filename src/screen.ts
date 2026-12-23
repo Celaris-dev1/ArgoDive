@@ -121,7 +121,7 @@ export class Screen {
     private readonly driver: Driver,
     /** Windows Dive must not use, such as the terminal it was started from. */
     private hidden: ReadonlySet<number> = new Set(),
-    readonly own: { /** Where the person keeps things, for the model. */ folders?: string; makeFolder?: (path: string) => Promise<string>; pid?: number; lighten?: Lighten; aside?: <T>(look: () => Promise<T>) => Promise<T> } = {},
+    readonly own: { /** Where the person keeps things, for the model. */ folders?: string; /** Corrects a guessed path. */ rightPath?: (text: string) => string; makeFolder?: (path: string) => Promise<string>; pid?: number; lighten?: Lighten; aside?: <T>(look: () => Promise<T>) => Promise<T> } = {},
   ) {}
 
   private async call(tool: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<DriverResult> {

@@ -1,14 +1,14 @@
 /** The desktop app: a small bar at the bottom of the screen and a see-through layer for drawing. */
 import { app, BrowserWindow, globalShortcut, ipcMain, Menu, nativeImage, screen as displays, session as web, shell, Tray, utilityProcess } from 'electron';
 import type { UtilityProcess } from 'electron';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { startDriver } from '../src/driver.ts';
 import type { Driver } from '../src/driver.ts';
 import { dive, headStart } from '../src/engine.ts';
 import type { Head } from '../src/engine.ts';
-import { makeFolder } from '../src/folders.ts';
+import { makeFolder, rightPath } from '../src/folders.ts';
 import { ensureDriver } from '../src/install.ts';
 import { complete } from '../src/instant.ts';
 import { connect } from '../src/model.ts';
@@ -192,7 +192,7 @@ export async function start() {
     if (on) globalShortcut.register('Escape', () => session.escape());
   }
 
-  const view = (driver: Driver) => new Screen(driver, undefined, { pid: process.pid, aside, lighten, folders, makeFolder: (path) => makeFolder(path, places, app.getPath('home')) });
+  const view = (driver: Driver) => new Screen(driver, undefined, { pid: process.pid, aside, lighten, folders, rightPath: (text) => rightPath(text, at, existsSync), makeFolder: (path) => makeFolder(path, places, app.getPath('home')) });
   const model = () =>
     connect(
       // The gateway picks the quickest AI itself; asking again is only for a connection that got lost.

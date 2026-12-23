@@ -5,6 +5,13 @@ import { DriverError } from './driver.ts';
 
 export type Places = Record<'desktop' | 'documents' | 'downloads', string>;
 
+/** A path the model guessed, such as `C:\\Users\\Someone\\Desktop\\plan.txt`, put where that folder really is. */
+export function rightPath(text: string, at: (place: keyof Places) => string, exists: (path: string) => boolean): string {
+  const guess = /^([a-z]:\\users\\[^\\\r\n]+\\(?:onedrive[^\\\r\n]*\\)?|%userprofile%\\)(desktop|documents|downloads)(?=\\|$)/i.exec(text);
+  if (!guess || text.includes('\n') || (/^[a-z]:/i.test(text) && exists(guess[0]))) return text;
+  return at((guess[2] ?? '').toLowerCase() as keyof Places) + text.slice(guess[0].length);
+}
+
 /** What Windows does not allow in a name. */
 const BAD_NAME = /[<>:"|?*]|[. ]$/;
 

@@ -3,11 +3,12 @@ import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import type { Driver } from '../src/driver.ts';
 import { dive } from '../src/engine.ts';
-import { makeFolder } from '../src/folders.ts';
+import { makeFolder, rightPath } from '../src/folders.ts';
 import type { Places } from '../src/folders.ts';
 import { instant } from '../src/instant.ts';
-import { judge } from '../src/safety.ts';
+import { judge, unsaves } from '../src/safety.ts';
 import { Screen } from '../src/screen.ts';
 import { fakeComputer } from './fakes.ts';
 
@@ -79,4 +80,48 @@ test('nothing is typed when the window it was meant for is not there', async () 
   const result = await screen.act([{ do: 'window', title: 'Budget' }, { do: 'type', text: 'hello' }]);
   expect(result.report).toContain('may be closed already');
   expect([result.stuck, state.value]).toEqual([true, '']);
+});
+
+test('a guessed folder is put right, and a real one is left alone', () => {
+  const at = (place: string) => ({ desktop: '%OneDrive%\\Desktop', documents: '%USERPROFILE%\\Documents', downloads: '%USERPROFILE%\\Downloads' })[place] ?? '';
+  const fix = (text: string, real = '') => rightPath(text, at, (path) => path === real);
+  expect(fix('C:\\Users\\Dive\\Desktop\\plan.txt')).toBe('%OneDrive%\\Desktop\\plan.txt');
+  expect(fix('C:\\Users\\%USERNAME%\\Documents\\a\\b.txt')).toBe('%USERPROFILE%\\Documents\\a\\b.txt');
+  expect(fix('%USERPROFILE%\\Desktop\\plan.txt')).toBe('%OneDrive%\\Desktop\\plan.txt');
+  expect(fix('C:\\Users\\Mum\\Desktop\\plan.txt', 'C:\\Users\\Mum\\Desktop')).toBe('C:\\Users\\Mum\\Desktop\\plan.txt');
+  for (const text of ['Desktop is full', 'C:\\Users\\Dive\\Desktops', 'C:\\Users\\Dive\\Desktop\\a\nb']) expect(fix(text)).toBe(text);
+});
+
+test('closing without saving is always asked first', () => {
+  const says = (text: string) => () => `Button "${text}"`;
+  const box = 'Do you want to save changes to Untitled?';
+  for (const text of ["Don't Save", 'Don’t save', 'Do not save', 'Discard']) expect(unsaves([{ do: 'click', n: 1 }], '', says(text)), text).toBe(true);
+  expect(unsaves([{ do: 'click', n: 1 }], box, says('No'))).toBe(true);
+  expect(unsaves([{ do: 'keys', keys: 'alt+n' }], box, says(''))).toBe(true);
+  expect(unsaves([{ do: 'click', n: 1 }], box, says('Save'))).toBe(false);
+  expect(unsaves([{ do: 'click', n: 1 }], 'Notes', says('No'))).toBe(false);
+});
+
+test('an error box that keeps coming back is noticed, although each one is a new window', async () => {
+  let id = 1;
+  let error = false;
+  const driver: Driver = {
+    async call(tool) {
+      if (tool === 'list_windows')
+        return { structuredContent: { windows: [{ app_name: 'Notes', title: error ? 'Error' : 'Save As', pid: 7, window_id: id, z_index: id, is_on_screen: true, bounds: { x: 0, y: 0, width: 400, height: 300 } }] } };
+      if (tool === 'run_steps') {
+        error = !error;
+        id += 1;
+        return { structuredContent: { steps: [{ ok: true }] } };
+      }
+      if (tool !== 'get_window_state') return {};
+      return { structuredContent: { snapshot_id: `s${id}`, tree_markdown: `- [0] button "${error ? 'OK' : 'Save'}"`, elements: [] } };
+    },
+    close() {},
+  };
+  let asked = 0;
+  const ask = async () => ({ text: '', call: { id: `c${++asked}`, type: 'function' as const, function: { name: 'act', arguments: '{"saying":"Trying","actions":[{"do":"click","n":0}]}' } } });
+  const result = await dive('Save it', new Screen(driver), ask, { confirm: async () => true, question: async () => '' });
+  expect(result).toMatchObject({ ok: false, text: 'I got stuck, so I stopped.' });
+  expect(asked).toBeLessThan(15);
 });

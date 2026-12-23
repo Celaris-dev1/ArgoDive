@@ -7,6 +7,8 @@ import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { startDriver } from '../src/driver.ts';
+import { ensureDriver } from '../src/install.ts';
 import { meet, openBar, shoot, until } from './bar.ts';
 
 const program = process.argv[2];
@@ -24,10 +26,15 @@ const file = (name: string) => readFile(join(desktop, name), 'utf8').catch(() =>
 const shell = async (command: string) => (await new Response(Bun.spawn(['powershell', '-NoProfile', '-Command', command], { stdout: 'pipe' }).stdout).text()).trim();
 const titles = () => shell('(Get-Process | Where-Object MainWindowTitle).MainWindowTitle -join "|"');
 /** Everything that is written in open Notepad windows, read from the windows themselves. */
-const notepad = () =>
-  shell(
-    `Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes; $r=[Windows.Automation.AutomationElement]::RootElement; Get-Process notepad -ErrorAction SilentlyContinue | ForEach-Object { $p=$_.Id; $r.FindAll('Children',(New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::ProcessIdProperty,$p))) | ForEach-Object { $_.FindAll('Descendants',[Windows.Automation.Condition]::TrueCondition) } | ForEach-Object { $t=$null; if ($_.TryGetCurrentPattern([Windows.Automation.TextPattern]::Pattern,[ref]$t)) { $t.DocumentRange.GetText(2000) } elseif ($_.TryGetCurrentPattern([Windows.Automation.ValuePattern]::Pattern,[ref]$t)) { $t.Current.Value } } } *>&1`,
-  );
+const notepad = async () => {
+  const { structuredContent } = await eyes.call('list_windows');
+  const rows = (structuredContent?.windows ?? []) as { app_name?: string; title?: string; pid: number; window_id: number }[];
+  const read = rows
+    .filter((row) => /notepad/i.test(`${row.app_name} ${row.title}`))
+    .map((row) => eyes.call('get_window_state', { pid: row.pid, window_id: row.window_id, include_screenshot: false }).then((state) => String(state.structuredContent?.tree_markdown ?? '')));
+  return (await Promise.all(read)).join('\n');
+};
+const eyes = await startDriver(await ensureDriver(homedir()), join(home, 'eyes'));
 const theme = () => shell('(Get-ItemProperty HKCU:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize -ErrorAction SilentlyContinue).AppsUseLightTheme');
 
 /** What to ask, and how to tell that it really happened: from the answer, or from the computer itself. */
@@ -53,7 +60,7 @@ const EXAM: Job[] = [
   ['Open Paint', async () => /paint/i.test(await titles())],
   ['Go to example.com, then write its heading in a new Notepad document', async () => {
     const written = await notepad();
-    console.log(`In Notepad: ${written.slice(0, 300)}`);
+    console.log(`In Notepad: ${written.slice(0, 600)}`);
     return /example domain/i.test(written);
   }],
   ['Press control and N'],
@@ -89,5 +96,6 @@ for (const [i, [job, proof]] of jobs.entries()) {
 }
 console.log(`TOTAL ${jobs.length - failed} of ${jobs.length} right in ${total.toFixed(0)}s`);
 child.kill();
+eyes.close();
 console.log(failed ? `FAILED: ${failed}` : 'PASSED');
 process.exit(failed ? 1 : 0);

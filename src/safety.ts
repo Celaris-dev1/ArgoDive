@@ -38,6 +38,16 @@ export function replaces(actions: readonly Action[], tree: string, label: (n: nu
   );
 }
 
+/** Whether this closes something without keeping what was written in it. */
+export function unsaves(actions: readonly Action[], tree: string, label: (n: number | undefined) => string): boolean {
+  const asks = /\b(?:want to save|save (?:your )?changes|save changes)\b/i.test(tree);
+  return actions.some(
+    (action) =>
+      (action.do === 'click' && (/^&?(?:do(?: not|n.?t) save|close without saving|discard)\b/i.test(name(label(action.n))) || (asks && /^&?no$/i.test(name(label(action.n)))))) ||
+      (asks && action.do === 'keys' && /^(?:alt\+)?n$/i.test(action.keys.replace(/\s/g, ''))),
+  );
+}
+
 /** A box this tall holds a document, not one line of a form. */
 const TALL = 80;
 const WIPES = /^(delete|del|backspace|(ctrl|control|cmd)\+[vx])$/i;

@@ -1,7 +1,7 @@
 /** The loop: look, decide, act, look again, and check the result before saying it is done. */
 import { MADE } from './folders.ts';
 import { elsewhere, instant } from './instant.ts';
-import { isTerminal, judge, overwrites, replaces } from './safety.ts';
+import { isTerminal, judge, overwrites, replaces, unsaves } from './safety.ts';
 import type { Answer, Ask, Message, Part, Tool } from './model.ts';
 import type { Action, Look, Rect, Screen } from './screen.ts';
 
@@ -75,7 +75,7 @@ const SYSTEM = `You use the person's computer for them. Each turn you get a list
 - To make a new folder, use folder with its whole path instead of clicking.
 - For the menu bar, use menu with the whole path instead of clicking menus open.
 - To fill a field, use set with its number, or click it and then type.
-- Text that was already in a document belongs to the person. Never replace or delete it unless they asked for that: open a new tab or document (often ctrl+n), or add below it.
+- Text that was already in a document belongs to the person. Never replace or delete it unless they asked for that: open a new tab or document (often ctrl+n), or add below it. If you are then asked to save the old text, cancel and open the app again; never choose not to save it.
 - Read what happened. If nothing changed or an action failed, try another way instead of repeating it.
 - Set confirm before anything that sends, posts, pays, orders, deletes, installs or changes an account. Say exactly what will happen.
 - Never type passwords, codes, card numbers or recovery phrases. Use ask so the person does that part.
@@ -403,7 +403,7 @@ async function work(
       reply('That was not a valid act call. Check each action has what it needs.');
       continue;
     }
-    const plan = actions as Action[];
+    const plan = (actions as Action[]).map((action) => ((action.do === 'set' || action.do === 'type') && screen.own.rightPath ? { ...action, text: screen.own.rightPath(action.text) } : action));
     if (!pictured && plan.some((action) => action.do === 'click' && action.n === undefined)) {
       see = true;
       reply('Not run: x and y need a picture. Here it is.');
@@ -420,14 +420,15 @@ async function work(
     }
     const promised = typeof input.confirm === 'string' ? input.confirm.trim() : '';
     const replaced = replaces(plan, look.tree, (n) => screen.label(n));
+    const unsaved = unsaves(plan, look.tree, (n) => screen.label(n));
     const lost = overwrites(plan, screen.rows(), (n) => screen.row(n), [...past.flatMap((turn) => turn.wrote ?? []), ...wrote]);
     if (lost && !warned) {
       warned = true;
       reply('Not run: that would delete text the person already had there. Add below it, or use a new document. Only if they asked for it to be replaced, send this again.');
       continue;
     }
-    if (promised || lost || replaced || verdict.kind === 'ask') {
-      const about = [promised, lost ? 'Replace the text that is already there' : '', replaced ? 'Replace the file that is already there' : '', verdict.kind === 'ask' ? verdict.about : ''].filter(Boolean).join('. ');
+    if (promised || lost || replaced || unsaved || verdict.kind === 'ask') {
+      const about = [promised, lost ? 'Replace the text that is already there' : '', replaced ? 'Replace the file that is already there' : '', unsaved ? 'Close it without saving what was written' : '', verdict.kind === 'ask' ? verdict.about : ''].filter(Boolean).join('. ');
       if (!(await hooks.confirm(about, verdict.kind === 'ask' ? verdict.action : plan.at(-1)))) {
         log.push(`The person refused: ${about}`);
         reply('The person said no. Do not try it another way. Finish the rest, or call give_up.');
@@ -472,7 +473,8 @@ async function work(
     see = result.stuck || plan.some((action) => action.do === 'see');
     hooks.event?.({ type: 'acted', report: result.report, actMs: Math.round(performance.now() - acting) });
     log.push(`${saying}: ${JSON.stringify(plan)} -> ${result.report}`);
-    const shown = `${look.window?.id}\n${look.tree}`;
+    // A pop-up that comes back is a new window with the same words in it.
+    const shown = `${look.window?.app}\n${look.window?.title}\n${look.tree}`;
     const times = (seen.get(shown) ?? 0) + 1;
     seen.set(shown, times);
     // Each step does something, and yet the screen keeps coming back: two switches being flipped in turn, for example.
