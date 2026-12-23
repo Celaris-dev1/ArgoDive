@@ -113,6 +113,39 @@ describe('dive', () => {
     expect(await run(true, [all, give])).toMatchObject({ value: 'Dear Ada' });
   });
 
+  test('a clear request is done without the AI, and the rules still hold', async () => {
+    const run = async (task: string, yes = true, ...moves: Move[]) => {
+      const pc = fakeComputer();
+      const person = people(yes);
+      const model = script(...moves);
+      const outcome = await dive(task, new Screen(pc.driver), model.ask, person);
+      return { outcome, saved: pc.state.saved, asked: person.asked, seen: model.seen };
+    };
+    const quick = await run('Click save');
+    expect(quick).toMatchObject({ outcome: { ok: true, text: 'Clicked.', steps: 0 }, saved: true });
+    expect(quick.seen.length).toBe(0);
+    // Sending is never instant: the AI takes over and the person is asked.
+    const send = await run('Click send', false, act({ do: 'click', n: 2 }), ['give_up', { text: 'x' }]);
+    expect(send.asked).toEqual(['Press "Send"']);
+    // The part that needs thinking goes on from what was done.
+    const half = await run('Click save and then scroll down', true, ['give_up', { text: 'x' }]);
+    expect(JSON.stringify(half.seen[0])).toContain('Already done for this');
+  });
+
+  test('the picture is sent when the list says too little, and when it is asked for', async () => {
+    const has = (messages?: Message[]) => JSON.stringify(messages).includes('image_url');
+    const rich = fakeComputer({ rich: true });
+    const model = script(act({ do: 'see' }), ['done', { text: 'x' }], yes);
+    await dive('write hi', new Screen(rich.driver), model.ask, people());
+    expect(model.seen.map(has)).toEqual([false, true, true]);
+    const poor = script(['give_up', { text: 'x' }]);
+    await dive('write hi', new Screen(fakeComputer().driver), poor.ask, people());
+    expect(poor.seen.map(has)).toEqual([true]);
+    const blind = script(act({ do: 'click', x: 5, y: 5 }), ['give_up', { text: 'x' }]);
+    await dive('write hi', new Screen(fakeComputer({ rich: true }).driver), blind.ask, people());
+    expect(JSON.stringify(blind.seen[1])).toContain('x and y need a picture');
+  });
+
   test('keeps only the newest screen in what it sends', async () => {
     const pc = fakeComputer();
     const model = script(act({ do: 'set', n: 0, text: 'one' }), act({ do: 'set', n: 0, text: 'two' }), ['give_up', { text: 'x' }]);
@@ -158,7 +191,7 @@ describe('dive', () => {
     const pc = fakeComputer();
     const added: string[][] = [[], ['use Send instead'], []];
     const model = script(act({ do: 'click', n: 1 }), ['give_up', { text: 'x' }]);
-    await dive('press Save', new Screen(pc.driver), model.ask, { ...people(true), notes: () => added.shift() ?? [] });
+    await dive('keep my note', new Screen(pc.driver), model.ask, { ...people(true), notes: () => added.shift() ?? [] });
     expect(pc.calls.some((c) => c.tool === 'run_steps')).toBe(false);
   });
 

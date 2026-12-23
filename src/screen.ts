@@ -49,6 +49,7 @@ export type Action =
   | { do: 'open'; name: string }
   | { do: 'window'; title: string }
   | { do: 'screen' }
+  | { do: 'see' }
   | { do: 'wait'; ms?: number };
 
 /** Keys that act on the cursor or the selection must be real ones; quiet typing inserts beside a selection. */
@@ -228,8 +229,8 @@ export class Screen {
     return { label: rest.split(/\n\s*- \[/, 1)[0] ?? '', height: this.frames.get(n)?.h ?? 0 };
   }
 
-  rows(): { label: string; height: number }[] {
-    return [...(this.last?.tree ?? '').matchAll(/\[(\d+)\] /g)].map((found) => this.row(Number(found[1])));
+  rows(): { n: number; label: string; height: number }[] {
+    return [...(this.last?.tree ?? '').matchAll(/\[(\d+)\] /g)].map((found) => ({ n: Number(found[1]), ...this.row(Number(found[1])) }));
   }
 
   /** Runs the actions in order, stops at the first that fails, then looks again. */
@@ -278,6 +279,8 @@ export class Screen {
     for (const action of actions) {
       if (stopped) break;
       try {
+        // The engine sends the picture with the next look; nothing happens on the screen.
+        if (action.do === 'see') continue;
         if (action.do === 'menu') {
           await flush();
           if (!stopped) await this.menu(action.path, signal);
@@ -335,6 +338,7 @@ export class Screen {
     }
     const page = !stopped && actions.some((action) => action.do === 'open' && LINK.test(action.name));
     if (look.window && (page || !known.has(look.window.id))) look = await this.drawn(look, page, signal);
+    if (actions.every((action) => action.do === 'see')) return { report: 'Here is the picture.', look, stuck: false };
     if (there) return { report: 'That window is already the one in use.', look, stuck: false };
     if (same(before, look)) {
       await sleep(SETTLE_MS, signal);
@@ -430,7 +434,7 @@ export class Screen {
     return `${this.snapshot}:${n}`;
   }
 
-  private step(action: Exclude<Action, { do: 'menu' | 'open' | 'window' | 'screen' | 'wait' }>): Step {
+  private step(action: Exclude<Action, { do: 'menu' | 'open' | 'window' | 'screen' | 'see' | 'wait' }>): Step {
     switch (action.do) {
       case 'click': {
         const at =

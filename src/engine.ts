@@ -1,5 +1,6 @@
 /** The loop: look, decide, act, look again, and check the result before saying it is done. */
-import { judge, overwrites } from './safety.ts';
+import { instant } from './instant.ts';
+import { isTerminal, judge, overwrites } from './safety.ts';
 import type { Ask, Message, Part, Tool } from './model.ts';
 import type { Action, Look, Rect, Screen } from './screen.ts';
 
@@ -57,9 +58,10 @@ const MAX_STUCK = 8;
 
 const STUCK = 'I got stuck, so I stopped.';
 
-const SYSTEM = `You use the person's computer for them. Each turn you get a picture of the current window and a list of its parts, numbered like [12].
+const SYSTEM = `You use the person's computer for them. Each turn you get a list of the parts of the current window, numbered like [12], and a picture of it when that helps.
 - Use act to work. Put every action you are already sure of in one act call, in order; stop where you need to see the result first.
 - Point at things by number. Use x and y (pixels of the picture) only for something that has no number.
+- When there is no picture and the list does not tell you what you need, such as a colour or where something is, use see.
 - If a menu does not run or a pop-up or the taskbar is not in the picture, use screen first, then open the menu there and point with x and y; use window to go back. Keyboard shortcuts are often quicker.
 - Numbers change after every act, so always use the newest list.
 - For the menu bar, use menu with the whole path instead of clicking menus open.
@@ -96,9 +98,9 @@ const ACT: Tool = {
             properties: {
               do: {
                 type: 'string',
-                enum: ['click', 'type', 'set', 'keys', 'menu', 'scroll', 'open', 'window', 'screen', 'wait'],
+                enum: ['click', 'type', 'set', 'keys', 'menu', 'scroll', 'open', 'window', 'screen', 'see', 'wait'],
                 description:
-                  'type: add text where the cursor is, or in n. set: replace all text in n; for fields, not for documents that already hold text. keys: press keys such as enter or ctrl+l. menu: run an item of the menu bar by its path. open: start an app or a web address. window: switch to an open window by title. screen: show the whole screen.',
+                  'type: add text where the cursor is, or in n. set: replace all text in n; for fields, not for documents that already hold text. keys: press keys such as enter or ctrl+l. menu: run an item of the menu bar by its path. open: start an app or a web address. window: switch to an open window by title. screen: show the whole screen. see: get a picture of this window.',
               },
               n: { type: 'integer', description: 'Number of the target.' },
               x: { type: 'number' },
@@ -233,29 +235,6 @@ async function work(
   const before = past.map(({ asked, answer }) => `They asked: ${asked}\nThe answer was: ${answer}`).join('\n');
   const log: string[] = [];
   const opened = new Map<string, number>();
-  const app = appToOpen(task);
-  let look = await screen.look(signal);
-  if (app) {
-    const actions: Action[] = [{ do: 'open', name: app }];
-    hooks.event?.({ type: 'step', saying: `Opening ${app}`, actions, thinkMs: 0 });
-    const from = performance.now();
-    const result = await screen.act(actions, signal);
-    look = result.look;
-    hooks.event?.({ type: 'acted', report: result.report, actMs: Math.round(performance.now() - from) });
-    const shown = `${look.window?.app} ${look.window?.title}`.toLowerCase();
-    if (result.report === 'Done.' && shown.includes(app.toLowerCase())) return { ok: true, text: `${app[0]?.toUpperCase()}${app.slice(1)} is open.`, steps: 1 };
-    // Not clearly the right thing, so it is looked at properly.
-    opened.set(app, 1);
-    log.push(`Opened ${app}: ${result.report}`);
-    messages.push({ role: 'user', content: `"${app}" was already opened for this once. What happened: ${result.report}` });
-  }
-  let rejections = 0;
-  let stuck = 0;
-  let acted = false;
-  let warned = false;
-  let repeated = { plan: '', times: 0 };
-
-  const tools = hooks.mark ? [ACT, MARK, ASK, DONE, GIVE_UP] : [ACT, ASK, DONE, GIVE_UP];
   /** Takes in what the person just added; true when there was something. */
   const hear = (added: string[]) => {
     for (const note of added) {
@@ -265,6 +244,50 @@ async function work(
     return added.length > 0;
   };
 
+  let look = await screen.look(signal);
+  /** Set when words alone may not do for the next turn. */
+  let see = LOOKS.test(task);
+  let acted = false;
+  const quick = instant(task, screen.rows());
+  for (const [index, step] of (quick ?? []).entries()) {
+    // What they say while this runs may change it, and then it needs thinking.
+    await hooks.quiet?.();
+    if (hear(hooks.notes?.() ?? [])) break;
+    signal?.throwIfAborted();
+    const { actions } = step;
+    const opens = actions[0]?.do === 'open' ? actions[0].name : undefined;
+    const app = look.window?.app ?? '';
+    const unsafe = judge(actions, app, (n) => screen.label(n)).kind !== 'ok' || overwrites(actions, screen.rows(), (n) => screen.row(n), wrote);
+    if (unsafe || (!opens && isTerminal(app)) || (!opens && !look.window)) break;
+    hooks.event?.({ type: 'step', saying: step.saying, actions, thinkMs: 0 });
+    const from = performance.now();
+    acted = true;
+    const result = await screen.act(actions, signal);
+    look = result.look;
+    hooks.event?.({ type: 'acted', report: result.report, actMs: Math.round(performance.now() - from) });
+    for (const action of actions) if (action.do === 'type') wrote.push(action.text);
+    if (opens) opened.set(opens, 1);
+    const unmoved = result.report === 'Nothing changed on the screen.' && step.unseen;
+    const shown = `${look.window?.app} ${look.window?.title}`.toLowerCase();
+    // A web page has a title of its own; an app has to be the one that was asked for.
+    const there = !opens || /[/.]/.test(opens) || shown.includes(opens.toLowerCase());
+    if ((result.report === 'Done.' || unmoved) && there) {
+      log.push(`${step.saying}: ${JSON.stringify(actions)} -> Done.`);
+      if (index === (quick?.length ?? 0) - 1) return { ok: true, text: step.said, steps: 0 };
+      continue;
+    }
+    // Not clearly right, so it is looked at properly.
+    log.push(`${step.saying}: ${JSON.stringify(actions)} -> ${result.report}`);
+    see = true;
+    break;
+  }
+  if (acted) messages.push({ role: 'user', content: `Already done for this:\n${log.join('\n')}\nCarry on from the screen as it is now.` });
+  let rejections = 0;
+  let stuck = 0;
+  let warned = false;
+  let repeated = { plan: '', times: 0 };
+
+  const tools = hooks.mark ? [ACT, MARK, ASK, DONE, GIVE_UP] : [ACT, ASK, DONE, GIVE_UP];
   /** The outcome once the screen backs it up; until then, what to tell the model. */
   const finished = async (said: string, steps: number): Promise<Outcome | string> => {
     const check = await verify(task, before, log, said, look, ask, signal);
@@ -272,6 +295,7 @@ async function work(
     if (check.finished) return { ok: true, text: said, steps };
     if (++rejections > MAX_REJECTIONS) return { ok: false, text: `I could not confirm this is done: ${check.missing}`, steps };
     log.push(`A check found this missing: ${check.missing}`);
+    see = true;
     return `Not finished yet: ${check.missing}`;
   };
 
@@ -279,7 +303,8 @@ async function work(
     hear(hooks.notes?.() ?? []);
     const started = performance.now();
     // Only the newest screen is sent. The words before it stay the same, so the provider can reuse them.
-    const answer = await ask([...messages, { role: 'user', content: show(look) }], tools, signal);
+    const pictured = see || look.whole === true || needsPicture(look);
+    const answer = await ask([...messages, { role: 'user', content: show(look, pictured) }], tools, signal);
     const thinkMs = Math.round(performance.now() - started);
     // The answer was made before the person spoke up, so it is thought through again.
     if (hear(hooks.notes?.() ?? [])) continue;
@@ -333,6 +358,11 @@ async function work(
       continue;
     }
     const plan = actions as Action[];
+    if (!pictured && plan.some((action) => action.do === 'click' && action.n === undefined)) {
+      see = true;
+      reply('Not run: x and y need a picture. Here it is.');
+      continue;
+    }
     const saying = typeof input.saying === 'string' ? input.saying : '';
     const verdict = judge(plan, look.window?.app ?? '', (n) => screen.label(n));
     if (verdict.kind === 'secret') {
@@ -391,6 +421,8 @@ async function work(
     for (const action of plan) if (action.do === 'set' || action.do === 'type') wrote.push(action.text);
     const result = await screen.act(plan, signal);
     look = result.look;
+    // Trouble is easier to understand with eyes than from a list.
+    see = LOOKS.test(task) || result.stuck || plan.some((action) => action.do === 'see');
     hooks.event?.({ type: 'acted', report: result.report, actMs: Math.round(performance.now() - acting) });
     log.push(`${saying}: ${JSON.stringify(plan)} -> ${result.report}`);
     const closing = typeof input.finish === 'string' ? input.finish.trim() : '';
@@ -414,15 +446,13 @@ async function work(
   return { ok: false, text: 'I stopped because this was taking too many steps.', steps: MAX_STEPS };
 }
 
-/** "Open the calculator" needs no thinking. Anything longer, or that does not open, does. */
-const OPEN_ONLY = /^\W*(?:please\s+)?(?:open|start|launch)\s+(?:up\s+)?(?:the\s+|my\s+)?([\w+#-]+(?:\s[\w+#-]+)?)(?:\s+app)?(?:\s+please)?\W*$/i;
-/** Words that name something in a program or a choice to make, not a program. */
-const NOT_AN_APP = /\b(and|it|that|this|them|one|file|files|folder|tab|window|menu|link|page|new|last|next|first|email|mail|inbox|browser|music|news|website|site|document)\b/i;
+/** Requests about how something looks or where it is. */
+const LOOKS = /\b(show me|how do i|where|teach|explain|colou?rs?|red|green|blue|yellow|orange|pictures?|photos?|images?|draw|paint|chart|graph|video|looks?|see|screen|bold|font|bigger|smaller|left|right|top|bottom|circle|point)\b/i;
+/** With this many named things in the list, the list says what the picture would. */
+const ENOUGH = 8;
 
-function appToOpen(task: string): string | undefined {
-  const name = OPEN_ONLY.exec(task)?.[1];
-  return name && !NOT_AN_APP.test(name) ? name : undefined;
-}
+/** Words are read faster than a picture and are far lighter to send, but some apps do not say what is in them. */
+const needsPicture = ({ tree, window }: Look) => window !== null && (tree.match(/\[\d+\] [\w ]*"[^"]+"/g)?.length ?? 0) < ENOUGH;
 
 async function verify(task: string, before: string, log: string[], claim: string, look: Look, ask: Ask, signal?: AbortSignal) {
   const intro = `${before ? `Earlier in the conversation:\n${before}\n\n` : ''}Request: ${task}\n\nWhat was done:\n${log.join('\n') || 'Only looked at the screen.'}\n\nThe assistant now says: ${claim}`;
@@ -440,9 +470,10 @@ async function verify(task: string, before: string, log: string[], claim: string
   return { finished, missing: finished ? '' : missing || 'The screen does not show the result.' };
 }
 
-function show(look: Look): Part[] {
+function show(look: Look, pictured = true): Part[] {
+  const picture = pictured ? look.picture : undefined;
   const open = look.windows.map((w) => `${w.id === look.window?.id ? '* ' : '- '}${w.title || w.app} (${w.app})`);
-  const size = look.picture ? ` Picture: ${look.picture.width}x${look.picture.height} pixels.` : '';
+  const size = picture ? ` Picture: ${picture.width}x${picture.height} pixels.` : '';
   const words = look.whole
     ? `The whole screen. Point with x and y.${size}\nOpen windows:\n${open.join('\n')}`
     : look.window
@@ -450,8 +481,8 @@ function show(look: Look): Part[] {
     : 'No window is open. Use open to start an app.';
   return [
     { type: 'text', text: words },
-    ...(look.picture
-      ? [{ type: 'image_url' as const, image_url: { url: `data:${look.picture.mimeType};base64,${look.picture.data}` } }]
+    ...(picture
+      ? [{ type: 'image_url' as const, image_url: { url: `data:${picture.mimeType};base64,${picture.data}` } }]
       : []),
   ];
 }
@@ -521,7 +552,8 @@ export function toAction(value: unknown): Action | null {
       return typeof title === 'string' && title.trim() ? { do: 'window', title } : null;
     }
     case 'screen':
-      return { do: 'screen' };
+    case 'see':
+      return { do: v.do };
     case 'wait':
       return { do: 'wait', ...(num('ms') !== undefined ? { ms: num('ms') as number } : {}) };
     default:

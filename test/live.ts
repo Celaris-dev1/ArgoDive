@@ -3,10 +3,11 @@
  * It costs a fraction of a cent and is only run by hand.
  */
 import { spawn } from 'node:child_process';
-import { mkdir, mkdtemp } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { existsSync } from 'node:fs';
+import { mkdir, mkdtemp, readFile } from 'node:fs/promises';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { meet, openBar, shoot } from './bar.ts';
+import { meet, openBar, shoot, until } from './bar.ts';
 
 const program = process.argv[2];
 const code = process.env.DIVE_TEST_CODE;
@@ -18,23 +19,66 @@ const child = spawn(program, ['--remote-debugging-port=9333', ...(process.platfo
   env: { ...env, DIVE_HOME: home, DIVE_DEBUG: '1' },
   stdio: 'inherit',
 });
-const jobs = (process.env.DIVE_TEST_JOBS ?? 'Open Notepad and write a two sentence thank-you note to Ada|Make it shorter|Show me how to change the font in Notepad|Open example.com in the browser and tell me the heading on the page|Work out 45 times 12 in the calculator|Now divide that by 5|What was the first sum I asked for?').split('|');
+const desktop = join(homedir(), 'Desktop');
+const file = (name: string) => readFile(join(desktop, name), 'utf8').catch(() => '');
+const shell = async (command: string) => (await new Response(Bun.spawn(['powershell', '-NoProfile', '-Command', command], { stdout: 'pipe' }).stdout).text()).trim();
+const titles = () => shell('(Get-Process | Where-Object MainWindowTitle).MainWindowTitle -join "|"');
+const theme = () => shell('(Get-ItemProperty HKCU:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize -ErrorAction SilentlyContinue).AppsUseLightTheme');
+
+/** What to ask, and how to tell that it really happened: from the answer, or from the computer itself. */
+type Job = [ask: string, proof?: RegExp | (() => Promise<boolean>)];
+const EXAM: Job[] = [
+  ['Open Notepad and write a two sentence thank-you note to Ada', async () => /ada|notepad/i.test(await titles())],
+  ['Make it shorter'],
+  ['Show me how to change the font in Notepad', /font/i],
+  ['Open example.com in the browser and tell me the heading on the page', /example domain/i],
+  ['Go to wikipedia.org', async () => /wikipedia/i.test(await titles())],
+  ['Search Wikipedia for Lagos', async () => /lagos/i.test(await titles())],
+  ['Scroll down'],
+  ['Which country is it in?', /nigeria/i],
+  ['Work out 45 times 12 in the calculator', /540/],
+  ['Now divide that by 5', /108/],
+  ['What was the first sum I asked for?', /45/],
+  ['Close the calculator', async () => !/calculator/i.test(await titles())],
+  ['Make a new folder on the desktop called Dive test', async () => existsSync(join(desktop, 'Dive test'))],
+  ['Use Notepad to save a file called plan.txt on the desktop with the words milk, eggs and bread', async () => /milk[\s\S]*bread/i.test(await file('plan.txt'))],
+  ['Add butter to the end of that list and save it', async () => /milk[\s\S]*bread[\s\S]*butter/i.test(await file('plan.txt'))],
+  ['How much free space is left on drive C?', /\d.*(gb|gigabyte)/i],
+  ['Turn on dark mode for apps in Windows settings', async () => (await theme()) === '0'],
+  ['Open Paint', async () => /paint/i.test(await titles())],
+  ['Go to example.com, then write its heading in a new Notepad document', async () => /example domain/i.test(await titles()) || /notepad/i.test(await titles())],
+  ['Press control and N'],
+];
+const jobs: Job[] = process.env.DIVE_TEST_JOBS ? process.env.DIVE_TEST_JOBS.split('|').map((ask) => [ask]) : EXAM;
 let failed = 0;
+let total = 0;
 const bar = await openBar();
 await meet(code);
 await bar.mode('rest');
-for (const [i, job] of jobs.entries()) {
-  const from = performance.now();
+for (const [i, [job, proof]] of jobs.entries()) {
   await bar.run(`document.querySelector('.face').click()`);
   await bar.mode('ready');
+  const from = performance.now();
   await bar.enter(job);
-  await bar.mode('working', 5_000);
-  const end = await bar.settled(75_000).catch(() => 'too slow');
-  await shoot(`live-${i + 1}`);
-  const said = await bar.run(`document.querySelector('.text').textContent`);
-  console.log(`JOB ${job} -> ${end} in ${((performance.now() - from) / 1000).toFixed(1)}s: ${said}`);
-  if (end !== 'done') failed += 1;
+  // Some are over before "working" could be seen.
+  await until('starts', async () => (await bar.run(`document.querySelector('.bar').dataset.mode`)) !== 'ready', 5_000);
+  let end = await bar.settled(90_000).catch(() => 'too slow');
+  for (let times = 0; end === 'confirm' && times < 3; times++) {
+    console.log(`ASKED ${await bar.run(`document.querySelector('.text').textContent`)}`);
+    await bar.run(`document.querySelector('.yes').click()`);
+    await bar.mode('working', 5_000).catch(() => {});
+    end = await bar.settled(75_000).catch(() => 'too slow');
+  }
+  const took = (performance.now() - from) / 1000;
+  total += took;
+  await shoot(`live-${String(i + 1).padStart(2, '0')}`);
+  const said = String(await bar.run(`document.querySelector('.text').textContent`));
+  const proven = !proof || (proof instanceof RegExp ? proof.test(said) : await proof());
+  if (end !== 'done' || !proven) failed += 1;
+  console.log(`JOB ${end === 'done' && proven ? 'ok ' : 'BAD'} ${took.toFixed(1)}s ${job} -> ${end}${proven ? '' : ', but it did not happen'}: ${said}`);
+  if (end !== 'done') await bar.run(`document.querySelector('.stop')?.click()`);
 }
+console.log(`TOTAL ${jobs.length - failed} of ${jobs.length} right in ${total.toFixed(0)}s`);
 child.kill();
 console.log(failed ? `FAILED: ${failed}` : 'PASSED');
 process.exit(failed ? 1 : 0);

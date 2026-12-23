@@ -10,6 +10,9 @@ const SECRET =
   /\b(password|passcode|passphrase|pin( code)?|otp|one[- ]time code|verification code|security code|cvv|cvc|card number|recovery (phrase|key|code)|seed phrase|private key)\b/i;
 const TERMINAL = /\b(terminal|konsole|xterm|powershell|command prompt|cmd\.exe|iterm2?|alacritty|kitty|wezterm)\b/i;
 
+/** Where ctrl+c stops a program and typed words are orders. */
+export const isTerminal = (app: string) => TERMINAL.test(app);
+
 export type Verdict = { kind: 'ok' } | { kind: 'ask'; about: string; action: Action } | { kind: 'secret'; about: string };
 
 export function judge(actions: readonly Action[], app: string, label: (n: number | undefined) => string): Verdict {

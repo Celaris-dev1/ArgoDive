@@ -1,0 +1,168 @@
+/**
+ * Simple requests, understood at once and without the AI: "scroll down", "copy", "open YouTube and search for cats".
+ * Anything that is not completely clear is left to the AI, because a wrong move is worse than a slow one.
+ * The idea and part of the wording come from LocalDive (Apache-2.0); see CREDITS.md.
+ */
+import type { Action } from './screen.ts';
+
+export interface Step {
+  saying: string;
+  actions: Action[];
+  /** What the person is told when this was the last step. */
+  said: string;
+  /** Nothing has to change on the screen for this to have worked. */
+  unseen?: true;
+}
+
+const PLEASE = /^(?:(?:please|kindly|just|now|ok(?:ay)?|hey|hi|dive|argo|so|(?:can|could|would|will) you|i (?:want|need|would like)(?: you)? to|i'd like(?: you)? to|let's|go ahead and)[\s,]+)+/i;
+const THANKS = /(?:[\s,]+(?:please|thanks|thank you|for me|now|again))+$/i;
+/** Words that make a request depend on something else. */
+const UNSURE = /\b(?:if|unless|until|when|except|instead|but|because|whether|every|each|both|don't|do not|not|never|which|my|your|their)\b/i;
+const THEN = /\s*(?:,\s*(?:and\s+)?then|,\s*and|\band then|\bthen|\band|,)\s+/i;
+
+const SITES: Record<string, string> = {
+  youtube: 'https://www.youtube.com',
+  google: 'https://www.google.com',
+  gmail: 'https://mail.google.com',
+  'google docs': 'https://docs.google.com',
+  'google drive': 'https://drive.google.com',
+  'google maps': 'https://www.google.com/maps',
+  'google calendar': 'https://calendar.google.com',
+  facebook: 'https://www.facebook.com',
+  instagram: 'https://www.instagram.com',
+  twitter: 'https://x.com',
+  linkedin: 'https://www.linkedin.com',
+  reddit: 'https://www.reddit.com',
+  github: 'https://github.com',
+  wikipedia: 'https://www.wikipedia.org',
+  netflix: 'https://www.netflix.com',
+  amazon: 'https://www.amazon.com',
+  chatgpt: 'https://chatgpt.com',
+};
+const SEARCH: Record<string, string> = {
+  google: 'https://www.google.com/search?q=',
+  youtube: 'https://www.youtube.com/results?search_query=',
+  wikipedia: 'https://www.wikipedia.org/search-redirect.php?search=',
+  github: 'https://github.com/search?q=',
+  amazon: 'https://www.amazon.com/s?k=',
+};
+const LINK = /^(?:https?:\/\/\S+|(?:[\w-]+\.)+(?:com|org|net|edu|gov|io|dev|ai|app|co|me|info|tv|ng|uk|in|ke|gh|za|de|fr|eu|top)(?:\/\S*)?)$/i;
+/** Words that name something in a program, or leave a choice open. */
+const NOT_AN_APP = /\b(?:it|that|this|them|one|file|files|folder|tab|window|menu|link|page|new|last|next|first|email|mail|inbox|browser|music|news|website|site|document|settings for)\b/i;
+
+const IT = '(?: (?:it|this|that|the (?:text|selection|page|file|document)))?';
+const SHORTCUTS: [RegExp, keys: string, said: string, unseen?: true][] = [
+  [new RegExp(`^copy${IT}$`), 'ctrl+c', 'Copied.', true],
+  [new RegExp(`^paste${IT}(?: here)?$`), 'ctrl+v', 'Pasted.'],
+  [new RegExp(`^cut${IT}$`), 'ctrl+x', 'Cut.'],
+  [/^undo(?: (?:it|this|that|the last (?:change|step)))?$/, 'ctrl+z', 'Undone.'],
+  [/^redo(?: (?:it|this|that))?$/, 'ctrl+y', 'Done again.'],
+  [/^select (?:all|everything|all (?:the )?text)$/, 'ctrl+a', 'All selected.', true],
+  [/^(?:open )?(?:a |another )?new tab$/, 'ctrl+t', 'New tab.'],
+  [/^close (?:the |this )?(?:current )?tab$/, 'ctrl+w', 'Tab closed.'],
+  [/^next tab$/, 'ctrl+tab', 'Next tab.'],
+  [/^(?:refresh|reload)(?: (?:the |this )?(?:page|site|website|tab))?$/, 'f5', 'Refreshed.', true],
+  [/^(?:go )?back(?: (?:one|a) page)?$|^(?:go )?back to the (?:previous|last) page$/, 'alt+left', 'Went back.'],
+  [/^(?:go )?forward(?: (?:one|a) page)?$/, 'alt+right', 'Went forward.'],
+  [/^(?:scroll|go|jump)(?: (?:all the way|down))* to the (?:very )?(?:bottom|end)(?: of the page)?$/, 'ctrl+end', 'At the end.', true],
+  [/^(?:scroll|go|jump)(?: (?:all the way|back|up))* to the (?:very )?(?:top|start|beginning)(?: of the page)?$/, 'ctrl+home', 'At the top.', true],
+  [/^zoom in$/, 'ctrl+plus', 'Zoomed in.'],
+  [/^zoom out$/, 'ctrl+minus', 'Zoomed out.'],
+];
+const KEYS: Record<string, string> = {
+  enter: 'enter', return: 'enter', escape: 'escape', esc: 'escape', tab: 'tab', space: 'space', spacebar: 'space', backspace: 'backspace',
+  delete: 'delete', home: 'home', end: 'end', 'page up': 'pageup', 'page down': 'pagedown', up: 'up', down: 'down', left: 'left', right: 'right',
+  'up arrow': 'up', 'down arrow': 'down', 'left arrow': 'left', 'right arrow': 'right', control: 'ctrl', ctrl: 'ctrl', shift: 'shift', alt: 'alt', windows: 'win',
+};
+
+/** The steps of a request, or null when the AI should read it. `rows` are the parts of the window that is open now. */
+export function instant(request: string, rows: readonly { n: number; label: string }[]): Step[] | null {
+  const text = clean(request);
+  if (!text || text.length > 120 || UNSURE.test(text)) return null;
+  // "type salt and pepper" is one thing to type.
+  const whole = one(text, rows);
+  if (whole) return [whole];
+  const parts = text.split(THEN);
+  if (parts.length < 2 || parts.length > 4) return null;
+  const steps: Step[] = [];
+  let site = '';
+  for (const part of parts) {
+    // In "open YouTube and search for cats" the search belongs to that site.
+    const words = /^search(?: for)? (.+)$/i.exec(clean(part))?.[1];
+    const found = words && SEARCH[site] ? search(words, site) : one(clean(part), steps.length === 0 ? rows : []);
+    if (!found) return null;
+    if (words && SEARCH[site]) steps.pop();
+    site = /^open (.+)$/i.exec(clean(part))?.[1]?.toLowerCase() ?? '';
+    steps.push(found);
+  }
+  return steps;
+}
+
+const clean = (words: string) => words.trim().replace(PLEASE, '').replace(/[\s.!?…]+$/, '').replace(THANKS, '').trim();
+
+function one(text: string, rows: readonly { n: number; label: string }[]): Step | null {
+  const low = text.toLowerCase();
+  for (const [pattern, keys, said, unseen] of SHORTCUTS) {
+    if (pattern.test(low)) return { saying: said.replace(/\.$/, ''), actions: [{ do: 'keys', keys }], said, ...(unseen ? { unseen } : {}) };
+  }
+
+  const scroll = /^(?:scroll|go|move)(?: the page)? (up|down)(?: (a (?:bit|little)|a lot|more|(\w+) times?))?$/.exec(low) ?? (low === 'scroll' ? ['', 'down'] : null);
+  if (scroll) {
+    const direction = scroll[1] as 'up' | 'down';
+    const times = scroll[3] ? count(scroll[3]) : 1;
+    if (!times) return null;
+    const amount = scroll[2] === 'a lot' ? 15 : /little|bit/.test(scroll[2] ?? '') ? 2 : Math.min(5 * times, 20);
+    return { saying: `Scrolling ${direction}`, actions: [{ do: 'scroll', direction, amount }], said: `Scrolled ${direction}.` };
+  }
+
+  const pressed = /^(?:press|hit)(?: the)? (.+?)(?: keys?)?(?: (once|twice|(\w+) times))?$/.exec(low);
+  if (pressed) {
+    const names = (pressed[1] as string).split(/\s*(?:\+|\bplus\b|\band\b)\s*|(?<=\b(?:control|ctrl|shift|alt|windows)) /);
+    const keys = names.map((name) => KEYS[name] ?? (/^(?:[a-z0-9]|f\d{1,2})$/.test(name) ? name : ''));
+    const times = pressed[2] === 'twice' ? 2 : pressed[3] ? count(pressed[3]) : 1;
+    if (!times || times > 20 || keys.includes('')) return button(text.replace(/^\w+(?: the)? /, ''), rows, 1);
+    return { saying: `Pressing ${pressed[1]}`, actions: Array.from({ length: times }, () => ({ do: 'keys' as const, keys: keys.join('+') })), said: 'Pressed.', unseen: true };
+  }
+
+  const click = /^(?:(double|right)[- ]?)?(?:click|tap)(?: on)?(?: the)? (.+)$/i.exec(text);
+  if (click) return button(click[2] as string, rows, click[1]?.toLowerCase() === 'double' ? 2 : 1, click[1]?.toLowerCase() === 'right');
+
+  const typed = /^type(?: in| out)?:? (?!(?:it|this|that|something|the (?:password|answer|date|time|address|code|name))\b)(.+)$/i.exec(text)?.[1];
+  if (typed && !/\b(?:in|into|inside) (?:the |a )?\S+(?: \S+)?$/i.test(typed)) {
+    const words = typed.replace(/^["'“](.+)["'”]$/, '$1');
+    return { saying: 'Typing', actions: [{ do: 'type', text: words }], said: 'Typed.' };
+  }
+
+  const wanted = /^(?:search|google)(?: (?:the web|online|the internet))?(?: for)? (.+?)(?: (?:on|in) (google|youtube|wikipedia|github|amazon|the web|the internet))?$/i.exec(text);
+  // Without a place, "search for" may mean the page that is open.
+  if (wanted && (wanted[2] || /^google |^search (?:the web|online|the internet)/i.test(text))) return search(wanted[1] as string, wanted[2]?.toLowerCase() ?? 'google');
+
+  const name = /^(?:open|start|launch|go to|visit)(?: up)?(?: the)? ([\w+#./:-]+(?: [\w+#-]+)?)(?: (?:app|website))?$/i.exec(text)?.[1];
+  if (name) {
+    const site = SITES[name.toLowerCase()] ?? (LINK.test(name) ? name : undefined);
+    if (site) return { saying: `Opening ${name}`, actions: [{ do: 'open', name: site }], said: `${title(name)} is open.` };
+    if (/^(?:go to|visit)/i.test(text) || NOT_AN_APP.test(name)) return null;
+    return { saying: `Opening ${name}`, actions: [{ do: 'open', name }], said: `${title(name)} is open.` };
+  }
+  return null;
+}
+
+/** A button by the name written on it, when there is exactly one. */
+function button(words: string, rows: readonly { n: number; label: string }[], times: number, right = false): Step | null {
+  const wanted = fold(words.replace(/ (?:button|link|tab|icon|menu|checkbox|option|key)$/i, ''));
+  const found = rows.filter(({ label }) => fold(/"([^"]+)"/.exec(label)?.[1] ?? '') === wanted && !/^(?:text|static|label|heading|pane|group|window|title)/i.test(label));
+  const [only] = found;
+  if (!wanted || !only || found.length > 1) return null;
+  const action: Action = { do: 'click', n: only.n, ...(times > 1 ? { count: times } : {}), ...(right ? { button: 'right' as const } : {}) };
+  return { saying: `Clicking ${words}`, actions: [action], said: 'Clicked.' };
+}
+
+function search(words: string, place: string): Step {
+  const site = SEARCH[place] ?? (SEARCH.google as string);
+  return { saying: `Searching for ${words}`, actions: [{ do: 'open', name: site + encodeURIComponent(words) }], said: `Here is what I found for ${words}.` };
+}
+
+const fold = (words: string) => words.toLowerCase().replace(/&/g, '').replace(/[.…]+$/, '').trim();
+const title = (name: string) => (LINK.test(name) ? name : `${name[0]?.toUpperCase()}${name.slice(1)}`);
+const NUMBERS = ['zero', 'one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten'];
+const count = (word: string) => (/^\d+$/.test(word) ? Number(word) : Math.max(NUMBERS.indexOf(word), 0));
