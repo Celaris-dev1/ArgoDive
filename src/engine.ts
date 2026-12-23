@@ -40,6 +40,7 @@ const MAX_STEPS = 40;
 const MAX_REJECTIONS = 2;
 /** The same step is tried this often without effect before it is no longer run. */
 const MAX_REPEATS = 2;
+const MAX_OPENS = 2;
 /** This many steps in a row without effect end the work. */
 const MAX_STUCK = 8;
 
@@ -186,6 +187,7 @@ export async function dive(
   let rejections = 0;
   let stuck = 0;
   let repeated = { plan: '', times: 0 };
+  const opened = new Map<string, number>();
 
   const tools = hooks.mark ? [ACT, MARK, ASK, DONE, GIVE_UP] : [ACT, ASK, DONE, GIVE_UP];
   /** Takes in what the person just added; true when there was something. */
@@ -283,6 +285,14 @@ export async function dive(
       continue;
     }
 
+    // Opening the same thing over and over means something on the screen is in the way.
+    const again = plan.filter((action) => action.do === 'open').some((action) => (opened.get(action.name) ?? 0) >= MAX_OPENS);
+    if (again) {
+      if (++stuck >= MAX_STUCK) return { ok: false, text: STUCK, steps };
+      reply(`Not run: it was already opened ${MAX_OPENS} times. Use window to switch to it, or screen to see what is in the way.`);
+      continue;
+    }
+
     // Nothing moves while the person is still talking, and what they said may change the plan.
     await hooks.quiet?.();
     const added = hooks.notes?.() ?? [];
@@ -294,6 +304,7 @@ export async function dive(
     // Stop means stop, even when it came while the model or the person was answering.
     signal?.throwIfAborted();
     hooks.event?.({ type: 'step', saying, actions: plan, thinkMs });
+    for (const action of plan) if (action.do === 'open') opened.set(action.name, (opened.get(action.name) ?? 0) + 1);
     const acting = performance.now();
     const result = await screen.act(plan, signal);
     look = result.look;

@@ -163,6 +163,34 @@ describe('dive', () => {
     expect(JSON.stringify(model.seen[3])).toContain('another way');
   });
 
+  test('the same thing is not opened again and again', async () => {
+    const pc = fakeComputer();
+    const real = pc.driver.call;
+    let launches = 0;
+    pc.driver.call = async (tool, args) => (tool === 'launch_app' ? (launches++, { isError: true }) : real(tool, args));
+    const open = act({ do: 'open', name: 'notes' });
+    const wait = act({ do: 'wait', ms: 0 });
+    const model = script(open, wait, open, wait, open, ['give_up', { text: 'x' }]);
+    await dive('open notes', new Screen(pc.driver), model.ask, people());
+    expect(launches).toBe(2);
+    expect(JSON.stringify(model.seen[5])).toContain('already opened 2 times');
+  });
+
+  test('a small pop-up beside an app that just opened does not take its place', async () => {
+    const pc = fakeComputer();
+    const list = pc.driver.call;
+    let open = false;
+    pc.driver.call = async (tool, args) => {
+      if (tool === 'launch_app') open = true;
+      const result = await list(tool, args);
+      if (tool !== 'list_windows' || !open) return result;
+      const row = (id: number, title: string, side: number) => ({ app_name: 'Browser', title, pid: 8, window_id: id, z_index: id, is_on_screen: true, bounds: { width: side, height: side } });
+      return { structuredContent: { windows: [...(result.structuredContent?.windows as unknown[]), row(5, 'Page', 900), row(6, 'Translate', 200)] } };
+    };
+    const { look } = await new Screen(pc.driver).act([{ do: 'open', name: 'browser' }]);
+    expect(look.window?.title).toBe('Page');
+  });
+
   test('refuses a number that is not on the screen', async () => {
     const pc = fakeComputer();
     const model = script(act({ do: 'click', n: 99 }), ['give_up', { text: 'x' }]);

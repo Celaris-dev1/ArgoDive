@@ -7,6 +7,8 @@ export interface Window {
   title: string;
   pid: number;
   id: number;
+  /** How much of the screen it takes; small ones are pop-ups. */
+  area: number;
 }
 
 export interface Picture {
@@ -65,6 +67,10 @@ const MAX_PICTURE_SIDE = 1280;
 const SETTLE_MS = 350;
 const OPEN_WAIT_MS = 8_000;
 const DRAW_WAIT_MS = 3_000;
+const PAGE_WAIT_MS = 6_000;
+const LINK = /^https?:\/\//i;
+/** How a browser lists the page itself on Windows, Linux and Mac, once it has something in it. */
+const PAGE = /^(\s*)- (?:\[\d+\] )?(?:document|web ?area|axwebarea)\b.*\n\1\s+- /im;
 
 const sleep = (ms: number, signal?: AbortSignal) =>
   new Promise<void>((resolve, reject) => {
@@ -128,6 +134,7 @@ export class Screen {
         title: String(row.title ?? ''),
         pid: Number(row.pid),
         id: Number(row.window_id),
+        area: size(row.bounds),
       }));
   }
 
@@ -288,14 +295,17 @@ export class Screen {
     }
 
     let look = await this.look(signal);
-    const opened = look.windows.find((w) => !known.has(w.id));
-    if (opened && opened.id !== this.current?.id) {
+    const opened = main(look.windows, known);
+    // Next to an app that was just opened, a smaller new window is only a pop-up of it.
+    const beside = opened && this.current && !known.has(this.current.id) && opened.area <= this.current.area;
+    if (opened && !beside && opened.id !== this.current?.id) {
       this.whole = false;
       this.current = opened;
       this.popup = null;
       look = await this.look(signal);
     }
-    if (look.window && !known.has(look.window.id)) look = await this.drawn(look, signal);
+    const page = !stopped && actions.some((action) => action.do === 'open' && LINK.test(action.name));
+    if (look.window && (page || !known.has(look.window.id))) look = await this.drawn(look, page, signal);
     if (same(before, look)) {
       await sleep(SETTLE_MS, signal);
       look = await this.look(signal);
@@ -317,14 +327,14 @@ export class Screen {
     return { report: notes.filter(Boolean).join(' ') || 'Done.', look, stuck: still || stopped };
   }
 
-  /** A new window shows up before its contents do; waits until two looks in a row agree. */
-  private async drawn(look: Look, signal?: AbortSignal): Promise<Look> {
-    const deadline = Date.now() + DRAW_WAIT_MS;
+  /** A new window shows up before its contents do; waits until two looks in a row agree, and a web page is really there. */
+  private async drawn(look: Look, page: boolean, signal?: AbortSignal): Promise<Look> {
+    const deadline = Date.now() + (page ? PAGE_WAIT_MS : DRAW_WAIT_MS);
     let latest = look;
     while (Date.now() < deadline) {
       await sleep(120, signal);
       const next = await this.look(signal);
-      if (/\[\d+\] /.test(next.tree) && next.tree === latest.tree) return next;
+      if (/\[\d+\] /.test(next.tree) && next.tree === latest.tree && (!page || PAGE.test(next.tree))) return next;
       latest = next;
     }
     return latest;
@@ -461,7 +471,7 @@ export class Screen {
   }
 
   private async open(name: string, known: ReadonlySet<number>, signal?: AbortSignal): Promise<string> {
-    const link = /^https?:\/\//i.test(name);
+    const link = LINK.test(name);
     // The driver can keep waiting after the window is already there, so watch for it ourselves meanwhile.
     let launched: DriverResult | undefined;
     let broke: unknown;
@@ -475,7 +485,7 @@ export class Screen {
       if (launched?.isError) return resultText(launched) || `${name} did not open.`;
       const pid = Number(launched?.structuredContent?.pid) || 0;
       const windows = await this.windows(signal);
-      const found = windows.find((w) => !known.has(w.id)) ?? windows.find((w) => pid > 0 && w.pid === pid);
+      const found = main(windows, known) ?? windows.find((w) => pid > 0 && w.pid === pid);
       if (found) {
         this.use(found);
         return '';
@@ -498,6 +508,16 @@ function rect(value: unknown): Rect | null {
   const v = (value ?? {}) as Record<string, unknown>;
   const [x, y, w, h] = [v.x, v.y, v.w ?? v.width, v.h ?? v.height].map(Number) as [number, number, number, number];
   return [x, y, w, h].every(Number.isFinite) && w > 0 && h > 0 ? { x, y, w, h } : null;
+}
+
+function size(bounds: unknown): number {
+  const box = rect({ x: 0, y: 0, ...(bounds as object) });
+  return box ? box.w * box.h : 0;
+}
+
+/** The biggest window that was not there before. */
+function main(windows: Window[], known: ReadonlySet<number>): Window | undefined {
+  return windows.filter((w) => !known.has(w.id)).sort((a, b) => b.area - a.area)[0];
 }
 
 function same(a: Look, b: Look): boolean {
