@@ -28,27 +28,29 @@ export function judge(actions: readonly Action[], app: string, label: (n: number
 /** A box this tall holds a document, not one line of a form. */
 const TALL = 80;
 const WIPES = /^(delete|del|backspace|(ctrl|control|cmd)\+[vx])$/i;
-const flat = (words: string) => words.replace(/\\[nrt]|\s+/g, ' ').trim();
+const flat = (words: string) => words.replace(/\s+/g, ' ').trim();
 
-/** Whether this would throw away writing that is not Dive's own. `mine` is everything Dive has typed in this conversation. */
+/** Whether this would lose writing that is not Dive's own. `mine` is everything Dive has typed in this conversation. */
 export function overwrites(
   actions: readonly Action[],
   rows: readonly { label: string; height: number }[],
   row: (n: number) => { label: string; height: number },
   mine: readonly string[],
 ): boolean {
-  const theirs = ({ label, height }: { label: string; height: number }) => {
+  const loses = ({ label, height }: { label: string; height: number }, written: string) => {
     const document = /^document\b/i.test(label);
     if (!document && !(height >= TALL && /^(edit|text)\b/i.test(label)) && !/^edit "text editor"/i.test(label)) return false;
     const value = /\bvalue="((?:[^"\\]|\\.)*)"/.exec(label)?.[1];
     // A document that does not say what is in it may hold anything.
-    if (value === undefined) return document;
-    const now = flat(value);
-    return now !== '' && !mine.some((text) => flat(text).includes(now));
+    if (value === undefined) return document || label.includes('value="');
+    const kept = [...mine, written].map(flat);
+    return value.split(/\\[nr]|[\r\n]/).map(flat).some((line) => line !== '' && !kept.some((text) => text.includes(line)));
   };
   const all = actions.findIndex((action) => action.do === 'keys' && /^(ctrl|control|cmd)\+a$/i.test(action.keys.replace(/\s/g, '')));
-  const wiped = all >= 0 && actions.slice(all + 1).some((action) => action.do === 'type' || (action.do === 'keys' && WIPES.test(action.keys.replace(/\s/g, ''))));
-  return actions.some((action) => action.do === 'set' && theirs(row(action.n))) || (wiped && rows.some(theirs));
+  const after = all < 0 ? [] : actions.slice(all + 1);
+  const typed = after.map((action) => (action.do === 'type' ? action.text : '')).join('');
+  const wiped = typed !== '' || after.some((action) => action.do === 'keys' && WIPES.test(action.keys.replace(/\s/g, '')));
+  return actions.some((action) => action.do === 'set' && loses(row(action.n), action.text)) || (wiped && rows.some((each) => loses(each, typed)));
 }
 
 /** What the button itself says. Its description often mentions risky words in passing, such as "clears the entry". */

@@ -29,5 +29,7 @@ test('a download that breaks off carries on where it stopped', async () => {
   await download({ url: `http://127.0.0.1:${server.port}`, sha256 }, to);
   server.stop(true);
   expect(new Uint8Array(await readFile(to))).toEqual(bytes);
-  expect(asked).toEqual([undefined, '20000']);
+  // How much arrived before the line dropped is up to the network, so any later start will do.
+  expect(asked[0]).toBeUndefined();
+  expect(Number(asked.at(-1))).toBeGreaterThan(0);
 });

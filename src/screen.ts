@@ -222,8 +222,10 @@ export class Screen {
     return row ? row.slice(row.indexOf(mark) + mark.length).trim() : '';
   }
 
+  /** All of a row: what is written in a document can run over many lines. */
   row(n: number): { label: string; height: number } {
-    return { label: this.label(n), height: this.frames.get(n)?.h ?? 0 };
+    const [, rest = ''] = this.last?.tree.split(`[${n}] `, 2) ?? [];
+    return { label: rest.split(/\n\s*- \[/, 1)[0] ?? '', height: this.frames.get(n)?.h ?? 0 };
   }
 
   rows(): { label: string; height: number }[] {

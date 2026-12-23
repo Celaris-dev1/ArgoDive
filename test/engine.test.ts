@@ -99,6 +99,16 @@ describe('dive', () => {
     expect(await run(false, [wipe, give], ['Dear Ada'])).toMatchObject({ value: 'new', asked: [] });
     // Added to the person's words, Dive's own do not make the whole document Dive's.
     expect(await run(false, [wipe, give], ['Ada'])).toMatchObject({ value: 'Dear Ada' });
+    // What is kept in the new text is not lost, however many lines there are.
+    const lines = async (text: string) => {
+      const pc = fakeComputer({ document: true });
+      pc.state.value = 'Shopping\nThank you, Ada, for everything.';
+      const past = [{ asked: '', did: '', answer: '', wrote: ['Thank you, Ada, for everything.'] }];
+      await dive('shorter', new Screen(pc.driver), script(act({ do: 'set', n: 0, text }), give).ask, people(false), undefined, past);
+      return pc.state.value;
+    };
+    expect(await lines('Shopping\nThanks, Ada.')).toBe('Shopping\nThanks, Ada.');
+    expect(await lines('Thanks, Ada.')).toStartWith('Shopping');
     const all = act({ do: 'keys', keys: 'ctrl+a' }, { do: 'type', text: 'new' });
     expect(await run(true, [all, give])).toMatchObject({ value: 'Dear Ada' });
   });
