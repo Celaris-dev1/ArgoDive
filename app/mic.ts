@@ -14,9 +14,11 @@ export async function startMic(
   onSound: (samples: Float32Array) => void,
   onLevel: (level: number) => void,
   onQuiet: () => void,
+  /** Which microphone; empty for the computer's own choice. */
+  device = '',
 ): Promise<Mic> {
   const stream = await navigator.mediaDevices.getUserMedia({
-    audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+    audio: { ...(device ? { deviceId: device } : {}), channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true },
   });
   const context = new AudioContext({ sampleRate: RATE });
   const stop = () => {

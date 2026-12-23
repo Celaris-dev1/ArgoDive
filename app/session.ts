@@ -1,5 +1,6 @@
 /** One conversation with Dive: what the person says or types, what runs, and what the bar shows. */
 import type { Hooks, Outcome } from '../src/engine.ts';
+import type { Action } from '../src/screen.ts';
 import { REST } from './state.ts';
 import type { BarState } from './state.ts';
 
@@ -8,8 +9,9 @@ export type Run = (task: string, hooks: Hooks, signal: AbortSignal) => Promise<O
 const STOP = /^\W*(stop|cancel|never ?mind|stop it|stop that)\W*$/i;
 const YES = /^\W*(yes|yeah|yep|yup|ok|okay|sure|go ahead|do it|go on|please do|send it)\b/i;
 const NO = /^\W*(no|nope|nah|don'?t|do not|not now|wait)\b/i;
-/** A result stays long enough to read. */
-const readingMs = (text: string) => 3_500 + text.length * 55;
+/** News this short is read at a glance and may leave by itself; anything longer waits for the person. */
+const GLANCE = 60;
+const GLANCE_MS = 5_000;
 
 export class Session {
   private state: BarState = REST;
@@ -22,27 +24,61 @@ export class Session {
   /** Drawings are on the screen; they stay until the person is done with them. */
   private drawn = false;
   private rest: ReturnType<typeof setTimeout> | undefined;
+  private over = false;
+  private task = '';
 
   constructor(
     private readonly run: Run,
     private readonly show: (state: BarState) => void,
+    /** Points at what a yes would press. */
+    private readonly pointAt: (action: Action) => void = () => {},
   ) {}
 
   private set(change: Partial<BarState>) {
     clearTimeout(this.rest);
     this.state = { ...this.state, ...change };
     this.show(this.state);
-    if (!this.state.input) for (const go of this.waiting.splice(0)) go();
+    if (!this.state.input && !this.state.held) for (const go of this.waiting.splice(0)) go();
   }
 
   /** The shortcut or a click on the robot. During work it listens for a correction. */
   open(talk: boolean) {
-    if (this.running) this.set({ mic: talk, input: true, words: '' });
-    else this.set({ mode: 'ready', text: '', mic: talk, input: true, words: '' });
+    if (this.running) this.set({ mic: talk, input: true, words: '', deaf: undefined });
+    else this.set({ mode: 'ready', text: '', mic: talk, input: true, words: '', deaf: undefined });
+  }
+
+  /** The first time Dive runs. */
+  hello() {
+    this.set({ mode: 'hello', input: true });
+  }
+
+  deaf(why: BarState['deaf']) {
+    this.set({ mic: false, words: '', deaf: why });
+  }
+
+  /** The person took the mouse, so the work waits until they let go. */
+  hold(on: boolean) {
+    if (this.running && Boolean(this.state.held) !== on) this.set({ held: on });
+  }
+
+  /** The pointer is on the bar, so what it says stays. */
+  reading(on: boolean) {
+    this.over = on;
+    this.leave();
+  }
+
+  private leave() {
+    clearTimeout(this.rest);
+    if (this.state.mode !== 'done' || this.over || this.drawn || this.state.text.length > GLANCE) return;
+    this.rest = setTimeout(() => this.set(REST), GLANCE_MS);
+  }
+
+  again() {
+    if (!this.running && this.task) void this.start(this.task);
   }
 
   mic(on: boolean) {
-    this.set({ mic: on, input: on || this.state.input, words: '' });
+    this.set({ mic: on, input: on || this.state.input, words: '', deaf: undefined });
   }
 
   typing() {
@@ -102,9 +138,10 @@ export class Session {
   private async start(task: string) {
     const running = new AbortController();
     this.running = running;
+    this.task = task;
     this.notes = [];
     this.drawn = false;
-    this.set({ mode: 'working', text: 'Looking', mic: false, input: false, words: '' });
+    this.set({ mode: 'working', text: 'Looking', mic: false, input: false, words: '', deaf: undefined });
     const { signal } = running;
     /** Waits for the person, or for Stop. */
     const wait = <T>(ready: (resolve: (value: T) => void) => void) =>
@@ -123,19 +160,23 @@ export class Session {
               this.answer = resolve;
               this.set({ mode: 'asking', text, mic: this.spoken, input: true, words: '' });
             }),
-          confirm: (about) =>
+          confirm: (about, action) =>
             wait((resolve) => {
+              if (action) this.pointAt(action);
               this.agree = resolve;
               this.set({ mode: 'confirm', text: `${about.replace(/[\s.?!]+$/, '')}?`, mic: this.spoken, words: '' });
             }),
           notes: () => this.notes.splice(0),
-          quiet: () => (this.state.input ? wait((resolve) => this.waiting.push(() => resolve(undefined))) : Promise.resolve()),
+          quiet: () => (this.state.input || this.state.held ? wait((resolve) => this.waiting.push(() => resolve(undefined))) : Promise.resolve()),
           mark: () => {
             this.drawn = true;
           },
           event: (event) => {
-            if (event.type === 'step' && event.saying) this.set({ mode: 'working', text: event.saying });
-            else if (event.type === 'checked' && !event.finished) this.set({ mode: 'working', text: 'Checking again' });
+            if (event.type === 'step') {
+              this.drawn = false;
+              if (event.saying) this.set({ mode: 'working', text: event.saying });
+            }
+            if (event.type === 'checked' && !event.finished) this.set({ mode: 'working', text: 'Checking again' });
           },
         },
         signal,
@@ -147,7 +188,8 @@ export class Session {
         : { mode: 'failed', text: error instanceof Error ? error.message : 'Something went wrong.' };
     }
     this.running = this.answer = this.agree = null;
-    this.set({ ...end, mic: false, input: false, words: '' });
-    if (!this.drawn) this.rest = setTimeout(() => this.set(REST), readingMs(end.text));
+    if (signal.aborted) this.drawn = false;
+    this.set({ ...end, mic: false, input: false, words: '', held: false });
+    this.leave();
   }
 }

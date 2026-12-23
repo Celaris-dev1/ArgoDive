@@ -4,7 +4,7 @@ import type { Rect } from '../src/screen.ts';
 export type { Mark, Rect };
 
 /** What the bar shows. The main process decides it; the page only draws it. */
-export type Mode = 'rest' | 'ready' | 'working' | 'asking' | 'confirm' | 'done' | 'failed';
+export type Mode = 'rest' | 'hello' | 'ready' | 'working' | 'asking' | 'confirm' | 'done' | 'failed';
 
 export interface BarState {
   mode: Mode;
@@ -18,31 +18,74 @@ export interface BarState {
   words: string;
   /** How much of the speech model has been downloaded, 0 to 1, while it is on its way. */
   loading?: number;
+  /** Why nothing can be heard. */
+  deaf?: 'blocked' | 'missing';
+  /** The person is using the mouse, so the work waits. */
+  held?: boolean;
 }
 
 export const REST: BarState = { mode: 'rest', text: '', mic: false, input: false, words: '' };
 
 export type Drawing =
-  | { type: 'cursor'; at: Rect; press: boolean }
+  /** `hold` keeps a ring on the spot while the person decides. */
+  | { type: 'cursor'; at: Rect; press?: boolean; hold?: boolean }
   | { type: 'marks'; marks: Mark[]; avoid: Rect[] }
   | { type: 'clear' }
   | { type: 'hide' };
 
+/** Where the bar lives. It keeps to an edge, so it never sits in the middle of the work. */
+export const SPOTS = ['bottom', 'bottom left', 'bottom right', 'top', 'top left', 'top right'] as const;
+export type Spot = (typeof SPOTS)[number];
+
+export interface Settings {
+  shortcut: string;
+  spot: Spot;
+  /** Empty for the computer's own choice. */
+  microphone: string;
+  /** A pause sends what was said; otherwise the person sends it. */
+  autoSend: boolean;
+  /** The first greeting has been seen. */
+  met: boolean;
+}
+export const SETTINGS: Settings = { shortcut: 'Control+Shift+Space', spot: 'bottom', microphone: '', autoSend: true, met: false };
+
 export interface BarBridge {
   onState(listener: (state: BarState) => void): void;
-  /** Where the work is happening, for the robot's eyes. */
+  /** Where the work is happening, for the eyes. */
   onLook(listener: (x: number, y: number) => void): void;
+  onSettings(listener: (settings: Settings) => void): void;
+  onSpot(listener: (spot: Spot) => void): void;
   open(): void;
   /** Words typed or, when `text` is empty, everything heard so far. */
   submit(text: string): void;
   confirm(yes: boolean): void;
   mic(on: boolean): void;
+  deaf(why: 'blocked' | 'missing'): void;
+  /** Opens the computer's microphone permission page. */
+  allowMic(): void;
   /** The person started typing instead of talking. */
   typing(): void;
+  again(): void;
   stop(): void;
   close(): void;
+  /** The pointer is over the bar, so nothing on it may go away. */
+  reading(on: boolean): void;
+  /** Moves the bar by hand; `drop` lets it settle at the nearest edge. */
+  drag(x: number, y: number, drop: boolean): void;
   /** 16 kHz mono sound from the microphone. */
   sound(samples: Float32Array): void;
   /** The part of the window that is drawn on; the rest lets clicks through. */
   area(rect: Rect): void;
 }
+
+export interface SettingsBridge {
+  load(): Promise<Settings & { atLogin: boolean }>;
+  /** False when another program already has the shortcut. */
+  save(change: Partial<Settings & { atLogin: boolean }>): Promise<boolean>;
+}
+
+/** `Control+Shift+Space` as it is printed on the keys. */
+export const keyNames = (shortcut: string, mac: boolean) =>
+  shortcut.split('+').map((key) =>
+    ({ Control: mac ? '⌃' : 'Ctrl', Shift: mac ? '⇧' : 'Shift', Alt: mac ? '⌥' : 'Alt', Command: '⌘', Super: 'Win' })[key] ?? key,
+  );

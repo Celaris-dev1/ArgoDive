@@ -4,13 +4,14 @@
   font-weight: 100 900;
 }
 :root {
-  --deep: #062028;
-  --edge: #1b4b56;
-  --foam: #eaf7f4;
-  --mist: #9cc0c2;
+  --visor: #15151c;
+  --lift: #2c2c37;
+  --paper: #fbf7f2;
+  --hush: #b7b3bf;
   --argo: #ff7a2f;
-  --glow: #7cffb2;
-  --settle: cubic-bezier(0.2, 0.9, 0.25, 1);
+  --argo-ink: #1f0c00;
+  --mint: #7cffb2;
+  --settle: cubic-bezier(0.22, 1.1, 0.3, 1);
 }
 .bar,
 .bar * {
@@ -18,17 +19,26 @@
 }
 .bar {
   position: absolute;
-  bottom: 0;
-  left: 50%;
-  translate: -50% 0;
+  inset: auto 0 0;
   display: flex;
   justify-content: center;
-  padding-bottom: 14px;
-  font: 500 15px/1.4 Geist, system-ui, sans-serif;
-  color: var(--foam);
+  padding: 16px;
+  pointer-events: none;
+  font: 500 16px/1.4 Geist, system-ui, sans-serif;
+  color: var(--paper);
   -webkit-font-smoothing: antialiased;
 }
+.bar[data-spot^='top'] {
+  inset: 0 0 auto;
+}
+.bar[data-spot$='left'] {
+  justify-content: flex-start;
+}
+.bar[data-spot$='right'] {
+  justify-content: flex-end;
+}
 .bar button {
+  margin: 0;
   font: inherit;
   color: inherit;
   border: 0;
@@ -37,74 +47,81 @@
   cursor: pointer;
 }
 .bar button:focus-visible {
-  outline: 2px solid var(--glow);
+  outline: 2px solid var(--mint);
   outline-offset: 2px;
 }
+.bar p {
+  margin: 0;
+}
 
-/* The robot stands in the bar with its head above the water. */
-.face {
-  position: absolute;
-  z-index: 1;
-  left: 12px;
-  bottom: 27px;
-  width: 58px;
-  height: 55px;
-  transition: transform 0.45s var(--settle);
-}
-.diver svg {
-  display: block;
-  width: 100%;
-  overflow: visible;
-}
-.tank {
+/* The head: an orange shell round a dark visor, whatever its size. */
+.head {
   position: relative;
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  align-items: center;
-  gap: 2px 10px;
-  width: 440px;
-  min-height: 58px;
+  flex: none;
+  max-width: 100%;
   margin: 0;
-  padding: 8px 9px 8px 82px;
+  padding: 5px;
   overflow: hidden;
-  border-radius: 29px;
-  background: var(--deep);
+  border-radius: 31px;
+  background: linear-gradient(#ff9a52, #ff6a1f);
   box-shadow:
-    inset 0 0 0 1px var(--edge),
-    0 2px 4px rgb(2 20 26 / 0.3),
-    0 10px 24px rgb(2 20 26 / 0.34);
+    0 1px 2px rgb(30 12 4 / 0.3),
+    0 12px 28px -6px rgb(30 12 4 / 0.42);
+  pointer-events: auto;
   transition:
-    width 0.38s var(--settle),
-    height 0.38s var(--settle),
-    transform 0.4s var(--settle),
-    opacity 0.2s;
+    width 0.42s var(--settle),
+    height 0.42s var(--settle),
+    padding 0.42s var(--settle),
+    border-radius 0.42s var(--settle),
+    transform 0.32s var(--settle);
 }
-.tank canvas {
-  position: absolute;
-  inset: 1px;
-  width: calc(100% - 2px);
-  height: calc(100% - 2px);
-  border-radius: 28px;
-}
-.tank > :not(canvas) {
+.visor {
   position: relative;
-}
-.text {
-  display: none;
-  margin: 0;
-  overflow-wrap: anywhere;
-}
-.line {
-  grid-column: 1 / -1;
   display: flex;
   align-items: flex-end;
-  gap: 6px;
+  gap: 10px;
+  width: 440px;
+  max-width: calc(100vw - 42px);
+  min-height: 52px;
+  padding: 6px 6px 6px 14px;
+  overflow: hidden;
+  border-radius: 26px;
+  background: linear-gradient(#20202a, var(--visor) 60%);
 }
-.line textarea {
+.bar .face {
+  align-self: flex-start;
+  margin: 4px 0;
+  border-radius: 14px;
+  touch-action: none;
+}
+.body {
   flex: 1;
   min-width: 0;
+}
+.tools {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.enter :is(.body, .tools) {
+  animation: enter 0.26s 0.07s ease-out backwards;
+}
+@keyframes enter {
+  from {
+    opacity: 0;
+    transform: translateY(5px);
+  }
+}
+
+.text {
+  overflow-wrap: anywhere;
+  text-wrap: pretty;
+}
+.bar textarea {
+  display: block;
+  width: 100%;
   field-sizing: content;
-  max-height: 112px;
+  max-height: 128px;
   padding: 8px 0;
   border: 0;
   outline: 0;
@@ -112,18 +129,15 @@
   scrollbar-width: none;
   background: none;
   font: inherit;
-  font-size: 16px;
   line-height: 24px;
   color: inherit;
   caret-color: var(--argo);
 }
-.line textarea::placeholder {
-  color: var(--mist);
+.bar textarea::placeholder {
+  color: var(--hush);
   opacity: 1;
 }
-.listening .line textarea::placeholder {
-  color: var(--foam);
-}
+
 .round {
   display: grid;
   place-items: center;
@@ -133,162 +147,243 @@
   border-radius: 50%;
 }
 .round:hover {
-  background-color: rgb(234 247 244 / 0.12);
+  background-color: var(--lift);
 }
-.round:active {
-  scale: 0.94;
+.round:active,
+.soft:active,
+.strong:active,
+.ideas button:active {
+  scale: 0.96;
 }
 .round svg {
   width: 21px;
   height: 21px;
 }
-.bar .send {
-  display: none;
-  background: var(--argo);
-  color: #1d0b00;
-}
-.bar .send:hover {
-  background: #ff9355;
-}
-.typing .send,
-.listening .send {
-  display: grid;
-}
-.typing .mic,
-.listening .mic,
-.stop,
-.choice,
-.close {
-  display: none;
-}
 .bar .stop {
-  background: var(--foam);
+  background: var(--lift);
 }
 .bar .stop:hover {
-  background: #fff;
+  background: #3b3b49;
 }
 .stop i {
   width: 13px;
   height: 13px;
   border-radius: 3.5px;
-  background: var(--deep);
+  background: var(--paper);
 }
-
-/* Resting: only the eyes look over the edge of the screen. */
-[data-mode='rest'] .tank {
-  opacity: 0;
-  transform: translateY(70px) scaleX(0.4);
-  pointer-events: none;
-}
-[data-mode='rest'] .face {
-  left: 50%;
-  bottom: 0;
-  transform: translate(-50%, 15px);
-}
-[data-mode='rest'] .face:hover {
-  transform: translate(-50%, 4px);
-}
-
-[data-mode='working'] .tank,
-[data-mode='done'] .tank,
-[data-mode='failed'] .tank {
-  width: max-content;
-  max-width: 460px;
-}
-[data-mode='working'].open .tank {
-  width: 440px;
-}
-.bar:not(.open) .line,
-[data-mode='working'].open :is(.tank > .text, .tank > .stop) {
-  display: none;
-}
-:is([data-mode='working'], [data-mode='done'], [data-mode='failed'], [data-mode='asking'], [data-mode='confirm']) .text {
-  display: block;
-}
-:is([data-mode='done'], [data-mode='failed']) .close,
-[data-mode='working'] .stop {
-  display: grid;
-}
-[data-mode='asking'] .text,
-[data-mode='confirm'] .text {
-  grid-column: 1 / -1;
-  padding: 7px 12px 0 0;
-  font-weight: 600;
-  font-size: 16px;
-}
-[data-mode='confirm'] .choice {
-  grid-column: 1 / -1;
-  display: flex;
-  justify-content: flex-end;
-  gap: 8px;
-  padding-top: 8px;
-}
-.bar .choice button {
+.bar :is(.soft, .strong) {
   height: 40px;
   padding: 0 18px;
   border-radius: 20px;
   font-weight: 600;
+  white-space: nowrap;
 }
-.bar .no {
-  background: rgb(234 247 244 / 0.14);
+.bar .soft {
+  background: var(--lift);
 }
-.bar .no:hover {
-  background: rgb(234 247 244 / 0.22);
+.bar .soft:hover {
+  background: #3b3b49;
 }
-.bar .yes {
+.bar :is(.strong, .send) {
   background: var(--argo);
-  color: #1d0b00;
+  color: var(--argo-ink);
 }
-.bar .yes:hover {
-  background: #ff9355;
+.bar :is(.strong, .send):hover {
+  background: #ff935a;
+}
+.bar .link {
+  color: var(--argo);
+  font-weight: 600;
+}
+.bar .link:hover {
+  text-decoration: underline;
+  text-underline-offset: 3px;
 }
 
-/* The eyes */
-.dv-look {
-  transition: transform 0.25s var(--settle);
-}
-.dv-open rect {
-  transform-box: fill-box;
-  transform-origin: center;
-  transition: transform 0.18s;
-  animation: blink 5.2s infinite;
-}
-.dv-happy,
-[data-mood='done'] .dv-open {
+/* Which parts each moment needs */
+.bar :is(.text, .deaf, .ideas, .keys, .choice, .again, .stop, .close, .send),
+.bar:not(.open) :is(textarea, .mic),
+.bar.open.typing .mic,
+.bar.open.listening .mic {
   display: none;
 }
-[data-mood='done'] .dv-happy {
+.bar.open:is(.typing, .listening) .send,
+.bar:is([data-mode='done'], [data-mode='failed'], [data-mode='hello']) .close,
+.bar[data-mode='working']:not(.open) .stop,
+.bar[data-mode='done'] .mic {
+  display: grid;
+}
+.bar:is([data-mode='hello'], [data-mode='asking'], [data-mode='confirm'], [data-mode='done'], [data-mode='failed']) .text,
+.bar[data-mode='working']:not(.open) .text,
+.bar.deafened .deaf,
+.bar[data-mode='failed'] .again {
+  display: block;
+}
+
+/* Resting: the head alone, looking over the edge. */
+[data-mode='rest'] .head {
+  padding: 11px 5px;
+  border-radius: 19px;
+  transform: translateY(26px);
+}
+[data-mode='rest'] .head:hover {
+  transform: translateY(12px);
+}
+[data-spot^='top'][data-mode='rest'] .head {
+  transform: translateY(-26px);
+}
+[data-spot^='top'][data-mode='rest'] .head:hover {
+  transform: translateY(-12px);
+}
+[data-mode='rest'] .visor {
+  width: 50px;
+  min-height: 0;
+  height: 32px;
+  padding: 0 3px;
+  border-radius: 16px;
+}
+[data-mode='rest'] .head .face {
+  margin: 0;
+}
+[data-mode='rest'] :is(.body, .tools) {
+  display: none;
+}
+
+/* Working: small, so the screen stays the person's. */
+.bar:is([data-mode='working'], [data-mode='done'], [data-mode='failed']):not(.open) .visor {
+  width: max-content;
+  align-items: center;
+}
+.bar[data-mode='working']:not(.open) .visor {
+  max-width: min(400px, 100vw - 42px);
+}
+.bar[data-mode='working']:not(.open) .text {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.bar:is([data-mode='done'], [data-mode='failed']):not(.open) .visor {
+  max-width: min(500px, 100vw - 42px);
+}
+.bar:is([data-mode='done'], [data-mode='failed']):not(.open) .text {
+  padding: 9px 0;
+}
+.bar:is([data-mode='done'], [data-mode='failed']):not(.open) .tools {
+  align-self: flex-end;
+}
+
+/* Asking: the question is the biggest thing on the bar. */
+.bar:is([data-mode='hello'], [data-mode='asking'], [data-mode='confirm']) .visor {
+  padding-top: 12px;
+}
+.bar:is([data-mode='hello'], [data-mode='asking'], [data-mode='confirm']) .face {
+  margin-top: 0;
+}
+.bar:is([data-mode='hello'], [data-mode='asking'], [data-mode='confirm']) .text {
+  padding: 3px 8px 4px 0;
+  font-size: 18px;
+  line-height: 26px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+.bar[data-mode='confirm'] .choice {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  padding-top: 12px;
+}
+.bar[data-mode='confirm'] .tools {
+  display: none;
+}
+
+/* The first meeting */
+.bar[data-mode='hello'] .text {
+  padding-right: 40px;
+}
+.bar[data-mode='hello'] .ideas {
+  display: grid;
+  justify-items: start;
+  gap: 6px;
+  padding: 6px 0 14px;
+}
+.bar .ideas button {
+  padding: 7px 14px;
+  border-radius: 18px;
+  background: var(--lift);
+  text-align: left;
+}
+.bar .ideas button:hover {
+  background: #3b3b49;
+}
+.bar[data-mode='hello'] .keys {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  padding-bottom: 12px;
+  font-size: 14px;
+  color: var(--hush);
+}
+.keys span {
+  margin-left: 4px;
+}
+.bar kbd {
+  min-width: 26px;
+  padding: 2px 8px 3px;
+  border-radius: 7px;
+  background: var(--paper);
+  box-shadow: 0 2px 0 #c9c1b8;
+  font: 600 13px/1.4 Geist, system-ui, sans-serif;
+  text-align: center;
+  color: var(--visor);
+}
+.bar[data-mode='hello'] .body {
+  display: flex;
+  flex-direction: column;
+}
+.bar[data-mode='hello'] textarea {
+  order: 1;
+}
+.bar[data-mode='hello'] .close {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+}
+
+.bar.deafened .face {
+  align-self: flex-end;
+}
+.bar.deafened .deaf {
+  padding-top: 8px;
+  font-size: 14px;
+  color: var(--hush);
+}
+.bar .allow {
+  display: none;
+  margin-left: 6px;
+}
+.bar.blocked .allow {
   display: inline;
 }
-[data-mood='rest'] .dv-look {
-  transform: translateY(-3px);
+.load {
+  display: none;
+  position: absolute;
+  left: 26px;
+  right: 26px;
+  bottom: 0;
+  height: 3px;
+  border-radius: 2px 2px 0 0;
+  background: var(--mint);
+  transform-origin: left;
+  transform: scaleX(var(--loaded));
 }
-[data-mood='listening'] .dv-open rect {
-  animation: none;
-  transform: scaleY(1.22);
+.loading .load {
+  display: block;
 }
-[data-mood='asking'] .dv-open rect:last-child,
-[data-mood='confirm'] .dv-open rect:last-child {
-  animation: none;
-  transform: translateY(-2px) scaleY(1.25);
-}
-[data-mood='failed'] .dv-open rect {
-  animation: none;
-  transform: scaleY(0.34);
-}
-@keyframes blink {
-  0%,
-  94%,
-  100% {
-    transform: none;
-  }
-  97% {
-    transform: scaleY(0.12);
-  }
-}
+
 @media (prefers-reduced-motion: reduce) {
-  .bar *,
-  .dv-open rect {
+  .head,
+  .enter :is(.body, .tools) {
     animation: none;
     transition: none;
   }

@@ -10,7 +10,7 @@ const SECRET =
   /\b(password|passcode|passphrase|pin( code)?|otp|one[- ]time code|verification code|security code|cvv|cvc|card number|recovery (phrase|key|code)|seed phrase|private key)\b/i;
 const TERMINAL = /\b(terminal|konsole|xterm|powershell|command prompt|cmd\.exe|iterm2?|alacritty|kitty|wezterm)\b/i;
 
-export type Verdict = { kind: 'ok' } | { kind: 'ask'; about: string } | { kind: 'secret'; about: string };
+export type Verdict = { kind: 'ok' } | { kind: 'ask'; about: string; action: Action } | { kind: 'secret'; about: string };
 
 export function judge(actions: readonly Action[], app: string, label: (n: number | undefined) => string): Verdict {
   for (const action of actions) {
@@ -18,9 +18,9 @@ export function judge(actions: readonly Action[], app: string, label: (n: number
       return { kind: 'secret', about: short(label(action.n)) };
   }
   for (const action of actions) {
-    if (action.do === 'click' && RISKY.test(name(label(action.n)))) return { kind: 'ask', about: `Press ${short(label(action.n))}` };
-    if (action.do === 'menu' && RISKY.test(action.path.join(' '))) return { kind: 'ask', about: `Use the menu ${action.path.join(' > ')}` };
-    if (action.do === 'type' && TERMINAL.test(app)) return { kind: 'ask', about: `Type in ${app}: ${action.text}` };
+    if (action.do === 'click' && RISKY.test(name(label(action.n)))) return { kind: 'ask', about: `Press ${short(label(action.n))}`, action };
+    if (action.do === 'menu' && RISKY.test(action.path.join(' '))) return { kind: 'ask', about: `Use the menu ${action.path.join(' > ')}`, action };
+    if (action.do === 'type' && TERMINAL.test(app)) return { kind: 'ask', about: `Type in ${app}: ${action.text}`, action };
   }
   return { kind: 'ok' };
 }

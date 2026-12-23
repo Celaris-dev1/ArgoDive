@@ -38,10 +38,11 @@ interface Waiting {
   reject(error: unknown): void;
 }
 
+/** Dive draws its own cursor, so the driver's is switched off. */
 export async function startDriver(binary: string, home: string): Promise<Driver> {
   // The driver never needs our gateway key, so it does not get one.
   const { DIVE_API_KEY: _key, ...env } = process.env;
-  const child = spawn(binary, ['mcp'], {
+  const child = spawn(binary, ['mcp', '--no-overlay'], {
     env: { ...env, ...QUIET, CUA_DRIVER_RS_HOME: home },
     stdio: ['pipe', 'pipe', 'ignore'],
     windowsHide: true,

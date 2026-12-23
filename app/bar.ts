@@ -1,146 +1,176 @@
-import { createDiver } from './diver.ts';
-import { createWater } from './water.ts';
+import { createEyes } from './eyes.ts';
+import type { Mood } from './eyes.ts';
 import { startMic } from './mic.ts';
 import type { Mic } from './mic.ts';
-import type { BarBridge, BarState } from './state.ts';
+import { keyNames, REST, SETTINGS } from './state.ts';
+import type { BarBridge, BarState, Settings, Spot } from './state.ts';
 
 const ICONS = {
-  mic: '<path d="M12 4a3 3 0 0 0-3 3v4a3 3 0 0 0 6 0V7a3 3 0 0 0-3-3Z"/><path d="M6 11a6 6 0 0 0 12 0M12 17v3"/>',
-  send: '<path d="M12 19V6M6.5 11.5 12 6l5.5 5.5"/>',
+  mic: '<rect x="9" y="3.5" width="6" height="11" rx="3"/><path d="M5.8 11.5a6.2 6.2 0 0 0 12.4 0M12 17.7v3"/>',
+  send: '<path d="M12 19V5.5M6 11.5l6-6 6 6"/>',
   close: '<path d="m7 7 10 10M17 7 7 17"/>',
 };
 const icon = (name: keyof typeof ICONS) =>
   `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name]}</svg>`;
 
+/** First things to try; each shows a different side of Dive. */
+const IDEAS = ['Show me around this app', 'Work out 18 times 24 in the calculator', 'Write a thank-you note'];
+
 export interface BarOptions {
   bridge: BarBridge;
   /** Replaced in the preview, where there is no microphone. */
-  mic?: (onSound: (samples: Float32Array) => void, onLevel: (level: number) => void, onQuiet: () => void) => Promise<Mic>;
+  mic?: typeof startMic;
+  mac?: boolean;
 }
 
-export function mountBar(host: HTMLElement, { bridge, mic: openMic = startMic }: BarOptions) {
+/** The label of the button that agrees: "Send the email to Ada" is agreed to with "Send". */
+export function agreeLabel(about: string): string {
+  const verb = /^[A-Z][a-z]+/.exec(about)?.[0];
+  return verb && !['Do', 'Are', 'Is', 'The', 'This', 'I', 'It', 'You', 'Your', 'Should', 'Can'].includes(verb) ? verb : 'Go ahead';
+}
+
+export function mountBar(host: HTMLElement, { bridge, mic: openMic = startMic, mac = false }: BarOptions) {
   host.innerHTML = `
-    <div class="bar" data-mode="rest">
-      <button class="face" type="button" aria-label="Open Argo Dive"></button>
-      <form class="tank">
-        <canvas aria-hidden="true"></canvas>
-        <p class="text" role="status"></p>
-        <div class="line">
-          <textarea rows="1" aria-label="What do you want done?" autocomplete="off" spellcheck="false"></textarea>
-          <button class="round mic" type="button" aria-label="Talk">${icon('mic')}</button>
-          <button class="round send" type="submit" aria-label="Send">${icon('send')}</button>
+    <div class="bar" data-mode="rest" data-spot="bottom">
+      <form class="head">
+        <div class="visor">
+          <button class="face" type="button"></button>
+          <div class="body">
+            <p class="text" role="status"></p>
+            <p class="deaf"><span></span><button class="link allow" type="button">Allow it</button></p>
+            <textarea rows="1" autocomplete="off" spellcheck="false"></textarea>
+            <div class="ideas">${IDEAS.map((idea) => `<button type="button">${idea}</button>`).join('')}</div>
+            <p class="keys"></p>
+            <div class="choice"><button class="soft no" type="button">Don't</button><button class="strong yes" type="button"></button></div>
+          </div>
+          <div class="tools">
+            <button class="soft again" type="button">Try again</button>
+            <button class="round mic" type="button" aria-label="Talk">${icon('mic')}</button>
+            <button class="round send" type="submit" aria-label="Send">${icon('send')}</button>
+            <button class="round stop" type="button" aria-label="Stop"><i></i></button>
+            <button class="round close" type="button" aria-label="Close">${icon('close')}</button>
+          </div>
+          <span class="load" aria-hidden="true"></span>
         </div>
-        <div class="choice"><button class="no" type="button">Don't</button><button class="yes" type="button">Go ahead</button></div>
-        <button class="round stop" type="button" aria-label="Stop"><i></i></button>
-        <button class="round close" type="button" aria-label="Close">${icon('close')}</button>
       </form>
     </div>`;
   const $ = <T extends HTMLElement>(selector: string) => host.querySelector(selector) as T;
   const bar = $('.bar');
-  const tank = $<HTMLFormElement>('.tank');
+  const head = $<HTMLFormElement>('.head');
+  const visor = $('.visor');
+  const face = $<HTMLButtonElement>('.face');
   const text = $('.text');
   const input = $<HTMLTextAreaElement>('textarea');
-  const diver = createDiver($('.face'));
-  const water = createWater($<HTMLCanvasElement>('canvas'));
-  let state: BarState = { mode: 'rest', text: '', mic: false, input: false, words: '' };
+  const eyes = createEyes(face);
+  let state: BarState = REST;
+  let settings: Settings = SETTINGS;
   let mic: Mic | null = null;
   let wantsMic = false;
-  let heldSince = 0;
-
-  const typing = () => input.value.trim() !== '' && !state.mic;
+  let holding = false;
 
   async function setMic(on: boolean) {
     wantsMic = on;
     if (!on) {
       mic?.stop();
       mic = null;
-      water.voice(0);
+      eyes.voice(0);
       return;
     }
     if (mic) return;
     try {
       const opened = await openMic(
         (samples) => bridge.sound(samples),
-        (level) => water.voice(level),
+        (level) => eyes.voice(level),
         () => {
           // Silence ends a tapped request; a held key ends it by letting go.
-          if (state.mic && state.words && !heldSince) bridge.submit('');
+          if (settings.autoSend && state.mic && state.words && !holding) bridge.submit('');
         },
+        settings.microphone,
       );
       if (wantsMic && !mic) mic = opened;
       else opened.stop();
-    } catch {
-      bridge.mic(false);
+    } catch (error) {
+      bridge.deaf((error as Error).name === 'NotAllowedError' ? 'blocked' : 'missing');
     }
   }
 
-  /** The tank grows and shrinks to what it holds instead of jumping. */
+  /** The head stretches to what it holds instead of jumping, and its contents keep their final shape meanwhile. */
   function fit(change: () => void) {
-    const from = tank.getBoundingClientRect();
-    tank.style.transition = 'none';
-    tank.style.width = tank.style.height = '';
+    const from = head.getBoundingClientRect();
+    head.style.transition = 'none';
+    head.style.width = head.style.height = visor.style.width = visor.style.height = '';
     change();
-    const to = tank.getBoundingClientRect();
-    if (from.width && to.width && (Math.abs(from.width - to.width) > 1 || Math.abs(from.height - to.height) > 1)) {
-      tank.style.width = `${from.width}px`;
-      tank.style.height = `${from.height}px`;
-      void tank.offsetWidth;
-      tank.style.transition = '';
-      tank.style.width = `${to.width}px`;
-      tank.style.height = `${to.height}px`;
-    }
-    void tank.offsetWidth;
-    tank.style.transition = '';
-    const box = bar.getBoundingClientRect();
-    if (state.mode === 'rest') {
-      // The tank sinks out of sight first; then only the robot can be clicked.
-      setTimeout(() => {
-        const face = $('.face').getBoundingClientRect();
-        if (state.mode === 'rest') bridge.area({ x: face.x - 6, y: face.y - 16, w: face.width + 12, h: face.height + 16 });
-      }, 420);
-      return;
-    }
-    const width = Math.max(from.width, to.width) + 40;
-    bridge.area({
-      x: box.left + box.width / 2 - width / 2 - 24,
-      y: box.bottom - Math.max(from.height, to.height) - 52,
-      w: width + 48,
-      h: Math.max(from.height, to.height) + 76,
-    });
+    const to = head.getBoundingClientRect();
+    const inner = visor.getBoundingClientRect();
+    visor.style.width = `${inner.width}px`;
+    visor.style.height = `${inner.height}px`;
+    head.style.width = `${from.width}px`;
+    head.style.height = `${from.height}px`;
+    void head.offsetWidth;
+    head.style.transition = '';
+    head.style.width = `${to.width}px`;
+    head.style.height = `${to.height}px`;
+    report(from, to);
   }
+  let shrink: ReturnType<typeof setTimeout> | undefined;
+  /** Only the head can be clicked. It gives up the space it leaves once it has left it. */
+  function report(from: DOMRect, to: DOMRect) {
+    clearTimeout(shrink);
+    const area = ({ x, y, width, height }: DOMRect) => bridge.area({ x: x - 32, y: y - 32, w: width + 64, h: height + 64 });
+    const [left, top] = [Math.min(from.left, to.left), Math.min(from.top, to.top)];
+    area(new DOMRect(left, top, Math.max(from.right, to.right) - left, Math.max(from.bottom, to.bottom) - top));
+    shrink = setTimeout(() => area(head.getBoundingClientRect()), 480);
+  }
+
+  const mood = (s: BarState): Mood => {
+    if (s.mic) return 'listening';
+    if (s.held && s.mode === 'working') return 'held';
+    if (s.mode === 'confirm') return 'asking';
+    return s.mode === 'hello' ? 'ready' : s.mode;
+  };
 
   function show(next: BarState) {
     const before = state;
     state = next;
-    const listening = next.mic;
+    const entered = before.mode !== next.mode || before.input !== next.input;
     fit(() => {
       bar.dataset.mode = next.mode;
-      bar.classList.toggle('listening', listening);
+      bar.classList.toggle('listening', next.mic);
       bar.classList.toggle('open', next.input);
-      text.textContent = next.text;
-      if (listening) input.value = next.words;
-      else if (!next.input || (before.mode !== next.mode && next.mode !== 'ready')) input.value = '';
+      bar.classList.toggle('loading', next.loading !== undefined && next.input);
+      bar.classList.toggle('deafened', Boolean(next.deaf) && next.input);
+      bar.classList.toggle('blocked', next.deaf === 'blocked');
+      bar.style.setProperty('--loaded', String(next.loading ?? 0));
+      text.textContent = next.mode === 'hello' ? 'Say what you want done' : next.held && next.mode === 'working' ? 'Paused while you use the mouse' : next.text;
+      $('.deaf span').textContent = next.deaf === 'blocked' ? 'Your microphone is blocked.' : 'No microphone was found.';
+      $('.yes').textContent = agreeLabel(next.text);
+      if (next.mic) input.value = next.words;
+      else if (!next.input || (entered && next.mode !== 'ready')) input.value = '';
       input.placeholder =
         next.loading !== undefined
           ? `Getting voice ready, ${Math.round(next.loading * 100)}%`
-          : listening
+          : next.mic
             ? 'Listening'
             : next.mode === 'asking'
               ? 'Your answer'
               : next.mode === 'working'
                 ? 'What should change?'
-                : 'What do you want done?';
-      bar.classList.toggle('typing', typing());
+                : next.mode === 'hello'
+                  ? 'Or type it'
+                  : 'What do you want done?';
+      input.ariaLabel = input.placeholder;
+      face.ariaLabel = next.mode === 'working' ? 'Change something' : 'Talk to Dive';
+      bar.classList.toggle('typing', !next.mic && input.value.trim() !== '');
+      if (entered) {
+        visor.classList.remove('enter');
+        void visor.offsetWidth;
+        visor.classList.add('enter');
+      }
     });
-    if (listening) input.scrollTop = input.scrollHeight;
-    diver.mood(next.mode, listening);
-    if (next.mode !== 'working') diver.look(0, 0);
-    if (listening) water.fill(0.3, 0.4);
-    else if (next.mode === 'working') water.fill(0.34, 1);
-    else if (next.mode === 'ready' || next.mode === 'asking' || next.mode === 'confirm') water.fill(0.16, 0);
-    else water.fill(0, 0);
-    if (listening !== before.mic) void setMic(listening);
-    if (next.input && (!before.input || before.mode !== next.mode)) input.focus();
+    if (next.mic) input.scrollTop = input.scrollHeight;
+    eyes.mood(mood(next));
+    if (next.mic !== before.mic) void setMic(next.mic);
+    if (next.input && entered) input.focus();
     if (next.mode === 'confirm' && before.mode !== 'confirm') $('.yes').focus();
   }
 
@@ -148,7 +178,7 @@ export function mountBar(host: HTMLElement, { bridge, mic: openMic = startMic }:
     const value = input.value.trim();
     if (value || state.words) bridge.submit(value);
   };
-  tank.addEventListener('submit', (event) => {
+  head.addEventListener('submit', (event) => {
     event.preventDefault();
     submit();
   });
@@ -163,34 +193,77 @@ export function mountBar(host: HTMLElement, { bridge, mic: openMic = startMic }:
       state = { ...state, mic: false };
       void setMic(false);
       bar.classList.remove('listening');
+      eyes.mood(mood(state));
       bridge.typing();
     }
-    fit(() => bar.classList.toggle('typing', typing()));
+    fit(() => bar.classList.toggle('typing', input.value.trim() !== ''));
   });
-  $('.face').addEventListener('click', () => bridge.open());
-  $('.mic').addEventListener('click', () => bridge.mic(!state.mic));
-  $('.stop').addEventListener('click', () => bridge.stop());
-  $('.close').addEventListener('click', () => bridge.close());
-  $('.yes').addEventListener('click', () => bridge.confirm(true));
-  $('.no').addEventListener('click', () => bridge.confirm(false));
+
+  // The face opens Dive when it is clicked and carries the bar along when it is dragged.
+  let grab: { x: number; y: number; moved: boolean } | null = null;
+  face.addEventListener('pointerdown', (event) => {
+    grab = { x: event.screenX, y: event.screenY, moved: false };
+    face.setPointerCapture(event.pointerId);
+  });
+  face.addEventListener('pointermove', (event) => {
+    if (!grab) return;
+    const [x, y] = [event.screenX - grab.x, event.screenY - grab.y];
+    if (!grab.moved && Math.hypot(x, y) < 5) return;
+    grab.moved = true;
+    bridge.drag(x, y, false);
+  });
+  const drop = (event: PointerEvent) => {
+    if (grab?.moved) bridge.drag(event.screenX - grab.x, event.screenY - grab.y, true);
+  };
+  face.addEventListener('pointerup', drop);
+  face.addEventListener('pointercancel', drop);
+  face.addEventListener('click', () => {
+    const moved = grab?.moved;
+    grab = null;
+    if (!moved) bridge.open();
+  });
+
+  const press = (selector: string, act: () => void) => $(selector).addEventListener('click', act);
+  press('.mic', () => (state.mode === 'done' || state.mode === 'failed' ? bridge.open() : bridge.mic(!state.mic)));
+  press('.stop', bridge.stop);
+  press('.close', bridge.close);
+  press('.again', bridge.again);
+  press('.allow', bridge.allowMic);
+  press('.yes', () => bridge.confirm(true));
+  press('.no', () => bridge.confirm(false));
+  for (const idea of host.querySelectorAll('.ideas button')) idea.addEventListener('click', () => bridge.submit(idea.textContent ?? ''));
+  head.addEventListener('pointerenter', () => bridge.reading(true));
+  head.addEventListener('pointerleave', () => bridge.reading(false));
+
   document.addEventListener('keydown', (event) => {
     if (event.key === 'Escape') {
       if ((state.mode === 'working' && !state.input) || state.mode === 'asking' || state.mode === 'confirm') bridge.stop();
       else bridge.close();
     }
     // The shortcut's own key keeps repeating while it is held.
-    if (event.code === 'Space' && event.ctrlKey) {
+    if (event.repeat && state.mic && (event.ctrlKey || event.altKey || event.metaKey)) {
       event.preventDefault();
-      if (!heldSince && event.repeat && state.mic) heldSince = performance.now();
+      holding = true;
     }
   });
-  document.addEventListener('keyup', (event) => {
-    if (event.code !== 'Space' || !heldSince) return;
-    heldSince = 0;
+  document.addEventListener('keyup', () => {
+    if (!holding) return;
+    holding = false;
     if (state.mic) bridge.submit('');
   });
 
-  bridge.onLook(diver.look);
+  bridge.onLook(eyes.look);
   bridge.onState(show);
+  bridge.onSpot((spot: Spot) => {
+    bar.dataset.spot = spot;
+    fit(() => {});
+  });
+  bridge.onSettings((next) => {
+    settings = next;
+    $('.keys').innerHTML = `${keyNames(next.shortcut, mac)
+      .map((key) => `<kbd>${key}</kbd>`)
+      .join('')}<span>calls me any time</span>`;
+    fit(() => {});
+  });
   show(state);
 }

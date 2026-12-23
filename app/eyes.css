@@ -1,0 +1,126 @@
+.eyes {
+  position: relative;
+  display: block;
+  flex: none;
+  width: 44px;
+  height: 32px;
+}
+.gaze {
+  position: absolute;
+  inset: 0;
+  transition: transform 0.28s var(--settle);
+}
+.gaze i {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 7px;
+  height: 15px;
+  border-radius: 4px;
+  background: var(--mint);
+  translate: calc(-50% + var(--x)) -50%;
+  transition:
+    translate 0.3s var(--settle),
+    width 0.3s var(--settle),
+    height 0.2s var(--settle),
+    opacity 0.15s;
+}
+.gaze i:nth-child(1) {
+  --x: -11px;
+  opacity: 0;
+}
+.gaze i:nth-child(2) {
+  --x: -11px;
+}
+.gaze i:nth-child(3) {
+  --x: 0px;
+  height: 0;
+  opacity: 0;
+}
+.gaze i:nth-child(4) {
+  --x: 11px;
+}
+.gaze i:nth-child(5) {
+  --x: 11px;
+  opacity: 0;
+}
+.gaze svg {
+  position: absolute;
+  top: 4px;
+  left: 0;
+  width: 44px;
+  height: 24px;
+  fill: none;
+  stroke: var(--mint);
+  stroke-width: 5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  opacity: 0;
+  transform: translateY(4px);
+  transition:
+    opacity 0.15s,
+    transform 0.3s var(--settle);
+}
+
+[data-mood='listening'] .gaze i:nth-child(n) {
+  width: 5px;
+  opacity: 1;
+  transition:
+    translate 0.3s var(--settle),
+    width 0.3s var(--settle),
+    opacity 0.15s;
+}
+[data-mood='listening'] i:nth-child(1) {
+  --x: -18px;
+}
+[data-mood='listening'] i:nth-child(2) {
+  --x: -9px;
+}
+[data-mood='listening'] i:nth-child(4) {
+  --x: 9px;
+}
+[data-mood='listening'] i:nth-child(5) {
+  --x: 18px;
+}
+
+:is([data-mood='rest'], [data-mood='ready'], [data-mood='working']) i {
+  animation: blink 5.6s infinite;
+}
+[data-mood='asking'] i {
+  height: 17px;
+}
+[data-mood='asking'] i:nth-child(4) {
+  height: 20px;
+}
+[data-mood='held'] i {
+  height: 8px;
+}
+[data-mood='failed'] i {
+  width: 11px;
+  height: 4px;
+}
+[data-mood='done'] i {
+  opacity: 0;
+}
+[data-mood='done'] svg {
+  opacity: 1;
+  transform: none;
+}
+@keyframes blink {
+  0%,
+  95%,
+  100% {
+    transform: none;
+  }
+  97.5% {
+    transform: scaleY(0.1);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .gaze,
+  .gaze i,
+  .gaze svg {
+    animation: none;
+    transition: none;
+  }
+}

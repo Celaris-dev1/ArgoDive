@@ -87,4 +87,46 @@ describe('session', () => {
     await tick();
     expect(now()).toMatchObject({ mode: 'done', text: 'Stopped' });
   });
+
+  test('waits while the person has the mouse, and points at what a yes would press', async () => {
+    const pointed: unknown[] = [];
+    let went = false;
+    const seen: BarState[] = [];
+    const session = new Session(
+      async (_, hooks) => {
+        await tick();
+        await hooks.quiet?.();
+        went = true;
+        await hooks.confirm('Send it', { do: 'click', n: 4 });
+        return { ok: true, text: '', steps: 1 };
+      },
+      (state) => seen.push(state),
+      (action) => pointed.push(action),
+    );
+    session.submit('send the note');
+    session.hold(true);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect([went, seen.at(-1)?.held]).toEqual([false, true]);
+    session.hold(false);
+    await tick();
+    expect(went).toBe(true);
+    expect(pointed).toEqual([{ do: 'click', n: 4 }]);
+  });
+
+  test('tries the same request again, and goes back to typing when nothing can be heard', async () => {
+    const tasks: string[] = [];
+    const { session, now } = talk(async (task) => {
+      tasks.push(task);
+      return { ok: false, text: 'The page did not load.', steps: 1 };
+    });
+    session.open(true);
+    session.deaf('blocked');
+    expect(now()).toMatchObject({ mode: 'ready', mic: false, input: true, deaf: 'blocked' });
+    session.submit('open the news');
+    await tick();
+    expect(now()).toMatchObject({ mode: 'failed', deaf: undefined });
+    session.again();
+    await tick();
+    expect(tasks).toEqual(['open the news', 'open the news']);
+  });
 });

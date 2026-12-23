@@ -70,6 +70,13 @@ describe('dive', () => {
     expect(drawn).toEqual([{ kind: 'circle', at: { x: 10, y: 60, w: 80, h: 30 }, text: 'Saves your note' }]);
     expect(pc.calls.some((c) => c.tool === 'run_steps')).toBe(false);
   });
+  test('ends as soon as the drawing and its words answer the person', async () => {
+    const pc = fakeComputer();
+    const model = script(['mark', { marks: [{ kind: 'circle', x: 100, y: 80, text: 'Saves your note' }, { kind: 'circle', n: 1, text: 'This one' }], say: 'Press Save when you are done.' }]);
+    const out = await dive('where do I save this?', new Screen(pc.driver), model.ask, { ...people(true), mark: () => {} });
+    expect(out).toMatchObject({ ok: true, text: 'Press Save when you are done.', steps: 1 });
+  });
+
 
   test('thinks again when the person adds something while it is deciding', async () => {
     const pc = fakeComputer();

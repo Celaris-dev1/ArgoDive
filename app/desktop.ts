@@ -1,6 +1,7 @@
 /** The desktop app: a small bar at the bottom of the screen and a see-through layer for drawing. */
-import { app, BrowserWindow, globalShortcut, ipcMain, Menu, nativeImage, screen as displays, session as web, Tray, utilityProcess } from 'electron';
+import { app, BrowserWindow, globalShortcut, ipcMain, Menu, nativeImage, screen as displays, session as web, shell, Tray, utilityProcess } from 'electron';
 import type { UtilityProcess } from 'electron';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { startDriver } from '../src/driver.ts';
@@ -13,15 +14,37 @@ import type { Action, Rect } from '../src/screen.ts';
 import { ensureSpeech } from '../src/speech.ts';
 import type { FromEars, ToEars } from './ears.ts';
 import { Session } from './session.ts';
-import type { Drawing } from './state.ts';
+import { SETTINGS, SPOTS } from './state.ts';
+import type { Drawing, Settings, Spot } from './state.ts';
 
-const SHORTCUT = 'Control+Shift+Space';
-const BAR = { width: 580, height: 360 };
+const BAR = { width: 580, height: 420 };
+/** The work goes on once the mouse has been still this long. */
+const STILL_MS = 1_400;
+const MIC_PAGE: Partial<Record<NodeJS.Platform, string>> = {
+  win32: 'ms-settings:privacy-microphone',
+  darwin: 'x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone',
+};
 const here = import.meta.dirname;
 const home = process.env.DIVE_HOME || join(homedir(), '.argo-dive');
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
+function loadSettings(): Settings {
+  try {
+    const saved = { ...SETTINGS, ...(JSON.parse(readFileSync(join(home, 'settings.json'), 'utf8')) as Partial<Settings>) };
+    return SPOTS.includes(saved.spot) ? saved : { ...saved, spot: SETTINGS.spot };
+  } catch {
+    return SETTINGS;
+  }
+}
+
 export async function start() {
+  let settings = loadSettings();
+  function keep(change: Partial<Settings>) {
+    settings = { ...settings, ...change };
+    mkdirSync(home, { recursive: true });
+    writeFileSync(join(home, 'settings.json'), JSON.stringify(settings, null, 2));
+    bar.webContents.send('settings', settings);
+  }
   const look = {
     frame: false,
     transparent: true,
@@ -39,7 +62,6 @@ export async function start() {
   } as const;
   const bar = new BrowserWindow({ ...look, ...BAR, title: 'Argo Dive' });
   const overlay = new BrowserWindow({ ...look, focusable: false, title: 'Argo Dive' });
-  overlay.setIgnoreMouseEvents(true);
   for (const window of [bar, overlay]) {
     window.setAlwaysOnTop(true, 'screen-saver');
     window.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
@@ -48,11 +70,31 @@ export async function start() {
   }
   web.defaultSession.setPermissionRequestHandler((_, permission, answer) => answer(permission === 'media'));
 
+  let display = displays.getDisplayNearestPoint(displays.getCursorScreenPoint());
+  let spot: Spot = settings.spot;
+  const corner = (at: Spot) => {
+    const { x, y, width, height } = display.workArea;
+    const left = at.endsWith('left') ? 0 : at.endsWith('right') ? width - BAR.width : (width - BAR.width) / 2;
+    return { x: Math.round(x + left), y: at.startsWith('top') ? y : y + height - BAR.height };
+  };
+  function put(at: Spot) {
+    spot = at;
+    bar.setBounds({ ...corner(at), ...BAR });
+    bar.webContents.send('spot', at);
+  }
   function settle() {
-    const display = displays.getDisplayNearestPoint(displays.getCursorScreenPoint());
-    const area = display.workArea;
-    bar.setBounds({ x: Math.round(area.x + (area.width - BAR.width) / 2), y: area.y + area.height - BAR.height, ...BAR });
+    display = displays.getDisplayNearestPoint(displays.getCursorScreenPoint());
+    put(settings.spot);
     overlay.setBounds(display.bounds);
+  }
+
+  let drawn: Rect = { x: 0, y: 0, w: 0, h: 0 };
+  /** The bar never covers what it is about to press: it crosses to the other edge. */
+  function dodge(at: Rect) {
+    const [box, origin] = [bar.getBounds(), overlay.getBounds()];
+    const [x, y] = [box.x + drawn.x - origin.x, box.y + drawn.y - origin.y];
+    if (at.x > x + drawn.w || at.x + at.w < x || at.y > y + drawn.h || at.y + at.h < y) return;
+    put((spot.startsWith('top') ? spot.replace('top', 'bottom') : spot.replace('bottom', 'top')) as Spot);
   }
 
   /** The driver speaks in real pixels; windows are laid out in scaled ones. */
@@ -89,17 +131,42 @@ export async function start() {
     return driver;
   }
 
-  function point(screen: Screen, action: Action) {
+  function point(screen: Screen, action: Action, hold = false) {
     if (action.do !== 'click' && action.do !== 'type' && action.do !== 'set' && action.do !== 'scroll') return;
     const at = screen.place(action);
     if (!at) return;
     const spot = onOverlay(at);
-    draw({ type: 'cursor', at: spot, press: action.do === 'click' });
+    dodge(spot);
+    draw({ type: 'cursor', at: spot, press: !hold && action.do === 'click', hold });
     const { width, height } = overlay.getBounds();
     bar.webContents.send('look', ((spot.x + spot.w / 2) / width) * 2 - 1, (spot.y + spot.h / 2) / height - 1);
   }
 
-  const session = new Session(
+  /** The mouse belongs to the person: moving it during work makes Dive wait. */
+  function yieldMouse(signal: AbortSignal) {
+    let last = displays.getCursorScreenPoint();
+    let moved = 0;
+    let acting = 0;
+    const watch = setInterval(() => {
+      const now = displays.getCursorScreenPoint();
+      const far = Math.hypot(now.x - last.x, now.y - last.y) > 4;
+      last = now;
+      if (Date.now() < acting) return;
+      if (far) moved = Date.now();
+      session.hold(Date.now() - moved < STILL_MS);
+    }, 120);
+    signal.addEventListener('abort', () => clearInterval(watch), { once: true });
+    return {
+      /** Some actions move the real pointer; those are not the person. */
+      act: (on: boolean) => {
+        acting = on ? Number.POSITIVE_INFINITY : Date.now() + 300;
+      },
+      stop: () => clearInterval(watch),
+    };
+  }
+
+  let current: Screen | null = null;
+  const session: Session = new Session(
     async (task, hooks, signal) => {
       const apiKey = process.env.DIVE_API_KEY;
       if (!apiKey) return { ok: false, text: "Argo Dive isn't open yet.", steps: 0 };
@@ -107,6 +174,8 @@ export async function start() {
       bar.blur();
       draw({ type: 'clear' });
       const screen = new Screen(await control(), undefined, { pid: process.pid, aside });
+      current = screen;
+      const mouse = yieldMouse(signal);
       try {
         return await dive(
           task,
@@ -128,7 +197,10 @@ export async function start() {
             },
             event(event) {
               hooks.event?.(event);
+              if (event.type === 'acted') mouse.act(false);
               if (event.type === 'step') {
+                mouse.act(true);
+                draw({ type: 'clear' });
                 for (const action of event.actions) point(screen, action);
               }
               if (process.env.DIVE_DEBUG) console.error(JSON.stringify(event));
@@ -137,12 +209,18 @@ export async function start() {
           signal,
         );
       } finally {
+        mouse.stop();
+        current = null;
+        if (signal.aborted) draw({ type: 'clear' });
         draw({ type: 'hide' });
       }
     },
     (state) => {
       if (state.mode === 'rest') draw({ type: 'clear' });
       bar.webContents.send('state', state);
+    },
+    (action) => {
+      if (current) point(current, action, true);
     },
   );
 
@@ -178,7 +256,8 @@ export async function start() {
     tell({ type: 'start' });
   }
   function open() {
-    settle();
+    if (!current) settle();
+    if (!settings.met) keep({ met: true });
     bar.show();
     bar.focus();
     talk();
@@ -211,13 +290,81 @@ export async function start() {
   });
   fromBar('typing', () => session.typing());
   fromBar('stop', () => session.stop());
-  fromBar('close', () => session.close());
+  fromBar('close', () => {
+    if (!settings.met) keep({ met: true });
+    session.close();
+  });
+  fromBar('again', () => session.again());
+  fromBar('reading', (on: boolean) => session.reading(on === true));
+  fromBar('deaf', (why: unknown) => session.deaf(why === 'blocked' ? 'blocked' : 'missing'));
+  fromBar('allow-mic', () => {
+    const page = MIC_PAGE[process.platform];
+    if (page) void shell.openExternal(page);
+  });
+  fromBar('drag', (dx: number, dy: number, drop: boolean) => {
+    const from = corner(spot);
+    const [x, y] = [Math.round(from.x + Number(dx)), Math.round(from.y + Number(dy))];
+    if (!drop) return bar.setPosition(x, y);
+    const area = display.workArea;
+    const [cx, cy] = [x + drawn.x + drawn.w / 2 - area.x, y + drawn.y + drawn.h / 2 - area.y];
+    const side = cx < area.width / 3 ? ' left' : cx > (area.width * 2) / 3 ? ' right' : '';
+    const next = `${cy < area.height / 2 ? 'top' : 'bottom'}${side}` as Spot;
+    keep({ spot: next });
+    put(next);
+  });
   fromBar('sound', (samples: Float32Array) => tell({ type: 'sound', samples }));
   fromBar('area', ({ x, y, w, h }: Rect) => {
     const area = { x: Math.max(0, Math.floor(x)), y: Math.max(0, Math.floor(y)), width: Math.ceil(w), height: Math.ceil(h) };
+    drawn = { x: area.x, y: area.y, w: area.width, h: area.height };
     if (process.platform !== 'darwin') bar.setShape([area]);
   });
   ipcMain.on('ready', (event) => BrowserWindow.fromWebContents(event.sender)?.showInactive());
+  // On Linux the pointer cannot be seen through a layer that lets clicks pass, so notes there are put away from the bar.
+  overlay.setIgnoreMouseEvents(true, { forward: true });
+  ipcMain.on('grab', (event, on: unknown) => {
+    if (event.sender === overlay.webContents) overlay.setIgnoreMouseEvents(on !== true, { forward: true });
+  });
+
+  let panel: BrowserWindow | null = null;
+  function openSettings() {
+    if (panel) return panel.focus();
+    panel = new BrowserWindow({
+      width: 420,
+      height: 470,
+      useContentSize: true,
+      resizable: false,
+      maximizable: false,
+      fullscreenable: false,
+      autoHideMenuBar: true,
+      title: 'Argo Dive',
+      backgroundColor: '#15151c',
+      webPreferences: { preload: join(here, 'preload.cjs') },
+    });
+    panel.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+    panel.on('closed', () => {
+      panel = null;
+    });
+    void panel.loadFile(join(here, 'page.html'), { hash: 'settings' });
+  }
+  ipcMain.handle('settings', (event) =>
+    event.sender === panel?.webContents ? { ...settings, atLogin: app.getLoginItemSettings().openAtLogin } : null,
+  );
+  ipcMain.handle('save', (event, change: Partial<Settings & { atLogin: boolean }>) => {
+    if (event.sender !== panel?.webContents) return false;
+    if (typeof change.atLogin === 'boolean') app.setLoginItemSettings({ openAtLogin: change.atLogin });
+    if (typeof change.autoSend === 'boolean') keep({ autoSend: change.autoSend });
+    if (typeof change.microphone === 'string') keep({ microphone: change.microphone });
+    if (typeof change.shortcut !== 'string') return true;
+    const before = settings.shortcut;
+    globalShortcut.unregister(before);
+    if (shortcut(change.shortcut)) {
+      keep({ shortcut: change.shortcut });
+      menu();
+      return true;
+    }
+    shortcut(before);
+    return false;
+  });
 
   settle();
   displays.on('display-metrics-changed', settle);
@@ -225,15 +372,29 @@ export async function start() {
 
   const tray = new Tray(nativeImage.createFromPath(join(here, 'tray.png')));
   tray.setToolTip('Argo Dive');
-  tray.setContextMenu(
-    Menu.buildFromTemplate([
-      { label: 'Talk to Dive', accelerator: SHORTCUT, click: open },
-      { type: 'separator' },
-      { label: 'Quit', role: 'quit' },
-    ]),
-  );
+  const menu = () =>
+    tray.setContextMenu(
+      Menu.buildFromTemplate([
+        { label: 'Talk to Dive', accelerator: settings.shortcut, click: open },
+        { label: 'Settings', click: openSettings },
+        { type: 'separator' },
+        { label: 'Quit', role: 'quit' },
+      ]),
+    );
+  menu();
   tray.on('click', open);
-  globalShortcut.register(SHORTCUT, open);
+  /** False when another program holds the keys, or they are not keys at all. */
+  function shortcut(keys: string): boolean {
+    try {
+      return globalShortcut.register(keys, open);
+    } catch {
+      return false;
+    }
+  }
+  shortcut(settings.shortcut);
+  bar.webContents.send('settings', settings);
+  put(settings.spot);
+  if (!settings.met) session.hello();
   app.on('second-instance', open);
   app.on('will-quit', () => {
     globalShortcut.unregisterAll();

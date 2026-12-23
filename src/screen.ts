@@ -82,7 +82,6 @@ export class Screen {
   private whole = false;
   private snapshot = '';
   private last: Look | null = null;
-  private ready = false;
   /** Programs that ignored quiet input; their windows are brought to the front from then on. */
   private readonly needsFront = new Set<number>();
   /** Where the numbered things are on the screen, and how the picture maps onto it. */
@@ -129,18 +128,6 @@ export class Screen {
   }
 
   async look(signal?: AbortSignal): Promise<Look> {
-    if (!this.ready) {
-      try {
-        // The driver glides its pointer for over half a second per click unless told not to.
-        const set = await this.call('set_agent_cursor_motion', { glide_duration_ms: 1, dwell_after_click_ms: 0 }, signal);
-        // An app that draws its own pointer hides the driver's.
-        if (this.own.pid)
-          await this.call('set_agent_cursor_enabled', { session: set.structuredContent?.session, enabled: false }, signal);
-      } catch (error) {
-        if (signal?.aborted) throw error;
-      }
-      this.ready = true;
-    }
     const windows = await this.windows(signal);
     if (this.whole) return this.lookWhole(windows, signal);
     this.current = windows.find((w) => w.id === this.current?.id) ?? windows[0] ?? null;
