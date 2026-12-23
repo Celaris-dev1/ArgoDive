@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { startDriver } from './driver.ts';
 import { dive } from './engine.ts';
-import { ensureDriver } from './install-driver.ts';
+import { ensureDriver } from './install.ts';
 import { connect } from './model.ts';
 import { Screen } from './screen.ts';
 

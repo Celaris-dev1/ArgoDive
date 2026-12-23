@@ -1,0 +1,90 @@
+.marks,
+.notes {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  overflow: visible;
+}
+.marks path {
+  fill: none;
+  stroke: #ff7a2f;
+  stroke-width: 4;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  stroke-dasharray: 1;
+  stroke-dashoffset: 1;
+  animation: draw 0.5s ease-out forwards;
+}
+.marks .under {
+  stroke: #fff;
+  stroke-width: 8;
+}
+.notes p {
+  position: absolute;
+  width: max-content;
+  max-width: 250px;
+  margin: 0;
+  padding: 7px 12px;
+  border-radius: 12px;
+  background: #062028;
+  box-shadow: 0 4px 14px rgb(2 20 26 / 0.35);
+  color: #eaf7f4;
+  font: 550 15px/1.35 Geist, system-ui, sans-serif;
+  opacity: 0;
+  animation: note 0.2s ease-out forwards;
+}
+.cursor {
+  position: absolute;
+  top: -4px;
+  left: -5px;
+  width: 30px;
+  opacity: 0;
+  filter: drop-shadow(0 2px 3px rgb(2 20 26 / 0.4));
+  pointer-events: none;
+  transition:
+    transform var(--glide, 230ms) cubic-bezier(0.3, 0.1, 0.2, 1),
+    opacity 0.2s;
+}
+.cursor.on {
+  opacity: 1;
+}
+.cursor svg {
+  display: block;
+}
+.ping {
+  position: absolute;
+  width: 44px;
+  height: 44px;
+  margin: -22px;
+  border: 3px solid #ff7a2f;
+  border-radius: 50%;
+  pointer-events: none;
+  animation: ping 0.5s ease-out forwards;
+}
+@keyframes draw {
+  to {
+    stroke-dashoffset: 0;
+  }
+}
+@keyframes note {
+  to {
+    opacity: 1;
+  }
+}
+@keyframes ping {
+  from {
+    transform: scale(0.2);
+  }
+  to {
+    transform: scale(1);
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .marks path,
+  .notes p {
+    animation-duration: 1ms;
+  }
+}

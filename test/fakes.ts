@@ -16,7 +16,7 @@ export function fakeComputer() {
           args.window_id === 2
             ? '- [0] push button "OK"'
             : `- [0] text "" value="${state.value}"\n- [1] push button "Save"\n- [2] push button "Send"\n- [3] text "Password"`;
-        return { structuredContent: { snapshot_id: `s${String(state.looks).padStart(8, '0')}`, tree_markdown: tree } };
+        return { structuredContent: { snapshot_id: `s${String(state.looks).padStart(8, '0')}`, tree_markdown: tree, elements: [{ element_index: 1, frame: { x: 10, y: 60, w: 80, h: 30 } }] } };
       }
       if (tool === 'run_steps') {
         const steps = args.steps as { tool: string; args: Record<string, unknown> }[];

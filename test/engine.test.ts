@@ -62,6 +62,23 @@ describe('dive', () => {
     expect(pc.ran()).toBe(0);
   });
 
+  test('points things out on the screen without touching the app', async () => {
+    const pc = fakeComputer();
+    const drawn: unknown[] = [];
+    const model = script(['mark', { marks: [{ kind: 'circle', n: 1, text: 'Saves your note' }] }], ['done', { text: 'It is here.' }], ['verdict', { missing: '', finished: true }]);
+    await dive('where do I save this?', new Screen(pc.driver), model.ask, { ...people(true), mark: (marks) => drawn.push(...marks) });
+    expect(drawn).toEqual([{ kind: 'circle', at: { x: 10, y: 60, w: 80, h: 30 }, text: 'Saves your note' }]);
+    expect(pc.calls.some((c) => c.tool === 'run_steps')).toBe(false);
+  });
+
+  test('thinks again when the person adds something while it is deciding', async () => {
+    const pc = fakeComputer();
+    const added: string[][] = [[], ['use Send instead'], []];
+    const model = script(act({ do: 'click', n: 1 }), ['give_up', { text: 'x' }]);
+    await dive('press Save', new Screen(pc.driver), model.ask, { ...people(true), notes: () => added.shift() ?? [] });
+    expect(pc.calls.some((c) => c.tool === 'run_steps')).toBe(false);
+  });
+
   test('asks before a menu item that deletes', async () => {
     const pc = fakeComputer();
     const person = people(false);

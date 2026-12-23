@@ -1,0 +1,90 @@
+import { describe, expect, test } from 'bun:test';
+import { Session } from '../app/session.ts';
+import type { Run } from '../app/session.ts';
+import type { BarState } from '../app/state.ts';
+
+const tick = () => new Promise((resolve) => setTimeout(resolve, 1));
+
+function talk(run: Run) {
+  const seen: BarState[] = [];
+  const session = new Session(run, (state) => seen.push(state));
+  return { session, now: () => seen.at(-1) as BarState, seen };
+}
+const say = (session: Session, words: string) => {
+  session.mic(true);
+  session.heard(words);
+  session.submit('');
+};
+
+describe('session', () => {
+  test('runs what was said and shows the result', async () => {
+    const { session, now } = talk(async (task) => ({ ok: true, text: `Did: ${task}`, steps: 1 }));
+    session.open(true);
+    expect(now()).toMatchObject({ mode: 'ready', mic: true });
+    say(session, 'open my email');
+    expect(now()).toMatchObject({ mode: 'working', mic: false });
+    await tick();
+    expect(now()).toMatchObject({ mode: 'done', text: 'Did: open my email' });
+  });
+
+  test('takes a spoken yes, and treats an unclear answer as a no that Dive still hears', async () => {
+    const answers: unknown[] = [];
+    const { session, now } = talk(async (_, hooks) => {
+      answers.push(await hooks.confirm('Send the email.'));
+      answers.push(await hooks.confirm('Send another'), hooks.notes?.());
+      return { ok: true, text: '', steps: 1 };
+    });
+    say(session, 'write to Adam');
+    await tick();
+    expect(now()).toMatchObject({ mode: 'confirm', text: 'Send the email?', mic: true });
+    say(session, 'Yes, go ahead.');
+    await tick();
+    say(session, 'make it shorter first');
+    await tick();
+    expect(answers).toEqual([true, false, ['make it shorter first']]);
+  });
+
+  test('passes on what is added during work', async () => {
+    let finish = () => {};
+    let heard: string[] | undefined;
+    const { session } = talk(async (_, hooks) => {
+      await new Promise<void>((resolve) => (finish = resolve));
+      heard = hooks.notes?.();
+      return { ok: true, text: '', steps: 1 };
+    });
+    session.submit('book the cheaper one');
+    say(session, 'no, the morning one');
+    finish();
+    await tick();
+    expect(heard).toEqual(['no, the morning one']);
+  });
+
+  test('holds the work while the person is still talking', async () => {
+    let went = false;
+    const { session } = talk(async (_, hooks) => {
+      await tick();
+      await hooks.quiet?.();
+      went = true;
+      return { ok: true, text: '', steps: 1 };
+    });
+    session.submit('close the window');
+    session.open(true);
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(went).toBe(false);
+    say(session, 'keep the other one');
+    await tick();
+    expect(went).toBe(true);
+  });
+
+  test('stops on the word stop, even while a question is open', async () => {
+    const { session, now } = talk(async (_, hooks) => {
+      await hooks.question('Which one?');
+      return { ok: true, text: 'should not get here', steps: 1 };
+    });
+    session.submit('do something');
+    await tick();
+    say(session, 'Stop.');
+    await tick();
+    expect(now()).toMatchObject({ mode: 'done', text: 'Stopped' });
+  });
+});

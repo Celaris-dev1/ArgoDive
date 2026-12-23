@@ -18,11 +18,16 @@ export function judge(actions: readonly Action[], app: string, label: (n: number
       return { kind: 'secret', about: short(label(action.n)) };
   }
   for (const action of actions) {
-    if (action.do === 'click' && RISKY.test(label(action.n))) return { kind: 'ask', about: `Press ${short(label(action.n))}` };
+    if (action.do === 'click' && RISKY.test(name(label(action.n)))) return { kind: 'ask', about: `Press ${short(label(action.n))}` };
     if (action.do === 'menu' && RISKY.test(action.path.join(' '))) return { kind: 'ask', about: `Use the menu ${action.path.join(' > ')}` };
     if (action.do === 'type' && TERMINAL.test(app)) return { kind: 'ask', about: `Type in ${app}: ${action.text}` };
   }
   return { kind: 'ok' };
+}
+
+/** What the button itself says. Its description often mentions risky words in passing, such as "clears the entry". */
+function name(label: string): string {
+  return /"([^"]+)"/.exec(label)?.[1] ?? label;
 }
 
 /** `push button "Send" (description …) [actions=…]` reads as `"Send"`. */

@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { resultText, startDriver } from '../src/driver.ts';
 import type { Driver } from '../src/driver.ts';
-import { ensureDriver } from '../src/install-driver.ts';
+import { ensureDriver } from '../src/install.ts';
 import { Screen } from '../src/screen.ts';
 import type { Look } from '../src/screen.ts';
 

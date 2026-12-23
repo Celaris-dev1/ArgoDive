@@ -4,15 +4,28 @@
   "private": true,
   "description": "Say what you want done and watch it happen on your own computer.",
   "type": "module",
-  "bin": { "dive": "./src/main.ts" },
+  "bin": {
+    "dive": "./src/main.ts"
+  },
   "scripts": {
+    "app": "bun app/build.ts && electron .",
+    "build": "bun app/build.ts",
     "start": "bun run src/main.ts",
     "test": "bun test",
     "typecheck": "tsc --noEmit"
   },
   "devDependencies": {
     "@types/bun": "^1.1.0",
+    "electron": "45.0.0",
+    "electron-builder": "26.15.3",
     "typescript": "^5.6.0"
   },
-  "engines": { "bun": ">=1.1.0" }
+  "engines": {
+    "bun": ">=1.1.0"
+  },
+  "dependencies": {
+    "@fontsource-variable/geist": "^5.3.1",
+    "sherpa-onnx-node": "^2.0.4"
+  },
+  "main": "build/main.js"
 }

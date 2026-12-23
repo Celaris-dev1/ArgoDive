@@ -16,6 +16,13 @@ export interface Picture {
   height: number;
 }
 
+export interface Rect {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
 export interface Look {
   windows: Window[];
   /** The window being worked in, or null when nothing is open. */
@@ -78,11 +85,15 @@ export class Screen {
   private ready = false;
   /** Programs that ignored quiet input; their windows are brought to the front from then on. */
   private readonly needsFront = new Set<number>();
+  /** Where the numbered things are on the screen, and how the picture maps onto it. */
+  private frames = new Map<number, Rect>();
+  private view: (Rect & { scale: number }) | null = null;
 
   constructor(
     private readonly driver: Driver,
     /** Windows Dive must not use, such as the terminal it was started from. */
     private hidden: ReadonlySet<number> = new Set(),
+    private readonly own: { pid?: number; aside?: <T>(look: () => Promise<T>) => Promise<T> } = {},
   ) {}
 
   private async call(tool: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<DriverResult> {
@@ -103,7 +114,7 @@ export class Screen {
     const rows = result.structuredContent?.windows;
     if (!Array.isArray(rows)) return [];
     return (rows as Record<string, unknown>[])
-      .filter((row) => Number(row.layer ?? 0) === 0 && !this.hidden.has(Number(row.window_id)))
+      .filter((row) => Number(row.layer ?? 0) === 0 && !this.hidden.has(Number(row.window_id)) && Number(row.pid) !== this.own.pid)
       .sort(
         (a, b) =>
           Number(Boolean(b.is_on_screen)) - Number(Boolean(a.is_on_screen)) ||
@@ -119,12 +130,15 @@ export class Screen {
 
   async look(signal?: AbortSignal): Promise<Look> {
     if (!this.ready) {
-      // The driver glides its pointer for over half a second per click unless told not to.
-      await this.call('set_agent_cursor_motion', { glide_duration_ms: 1, dwell_after_click_ms: 0 }, signal).catch(
-        (error) => {
-          if (signal?.aborted) throw error;
-        },
-      );
+      try {
+        // The driver glides its pointer for over half a second per click unless told not to.
+        const set = await this.call('set_agent_cursor_motion', { glide_duration_ms: 1, dwell_after_click_ms: 0 }, signal);
+        // An app that draws its own pointer hides the driver's.
+        if (this.own.pid)
+          await this.call('set_agent_cursor_enabled', { session: set.structuredContent?.session, enabled: false }, signal);
+      } catch (error) {
+        if (signal?.aborted) throw error;
+      }
       this.ready = true;
     }
     const windows = await this.windows(signal);
@@ -135,7 +149,7 @@ export class Screen {
       this.last = { windows, window: null, tree: '' };
       return this.last;
     }
-    const target = { pid: this.current.pid, max_elements: MAX_ELEMENTS, max_image_dimension: MAX_PICTURE_SIDE };
+    const target = { pid: this.current.pid, max_elements: MAX_ELEMENTS, max_image_dimension: MAX_PICTURE_SIDE, tree_format: 'both' };
     let result: DriverResult;
     try {
       result = await this.call('get_window_state', { ...target, window_id: this.popup ?? this.current.id }, signal);
@@ -150,18 +164,47 @@ export class Screen {
     let tree = typeof state.tree_markdown === 'string' ? state.tree_markdown : resultText(result);
     if (tree.length > MAX_TREE_CHARS) tree = `${tree.slice(0, MAX_TREE_CHARS)}\n(list cut short)`;
     this.last = { windows, window: this.current, tree, ...picture(result) };
+    this.locate(state);
     return this.last;
   }
 
   /** Everything the person sees: menus, pop-ups and the taskbar are outside any one window. */
   private async lookWhole(windows: Window[], signal?: AbortSignal): Promise<Look> {
-    const result = await this.call('get_desktop_state', { max_image_dimension: MAX_PICTURE_SIDE }, signal);
+    const take = () => this.call('get_desktop_state', { max_image_dimension: MAX_PICTURE_SIDE }, signal);
+    // Dive's own bar and drawings step aside, so the picture shows what is under them.
+    const result = await (this.own.aside ? this.own.aside(take) : take());
     this.snapshot = '';
     this.last = { windows, window: null, tree: '', whole: true, ...picture(result) };
+    this.frames.clear();
+    const full = Number(result.structuredContent?.screen_width);
+    this.view = this.last.picture && full > 0 ? { x: 0, y: 0, w: full, h: 0, scale: full / this.last.picture.width } : null;
     return this.last;
   }
 
   /** The text of row `[n]` in the latest look. */
+  private locate(state: Record<string, unknown>) {
+    this.frames.clear();
+    for (const row of Array.isArray(state.elements) ? (state.elements as Record<string, unknown>[]) : []) {
+      const at = rect(row.frame);
+      if (at && typeof row.element_index === 'number') this.frames.set(row.element_index, at);
+    }
+    const box = rect(state.window_bounds);
+    this.view = box && this.last?.picture ? { ...box, scale: box.w / this.last.picture.width } : null;
+  }
+
+  /** Everything with a number, so labels can keep clear of it. */
+  places(): Rect[] {
+    return [...this.frames.values()];
+  }
+
+  /** Where something is on the screen, for pointing at it. */
+  place(target: { n?: number; x?: number; y?: number; w?: number; h?: number }): Rect | null {
+    if (target.n !== undefined) return this.frames.get(target.n) ?? null;
+    if (target.x === undefined || target.y === undefined || !this.view) return null;
+    const { x, y, scale } = this.view;
+    return { x: x + target.x * scale, y: y + target.y * scale, w: (target.w ?? 0) * scale, h: (target.h ?? 0) * scale };
+  }
+
   label(n: number | undefined): string {
     if (n === undefined) return '';
     const mark = `[${n}] `;
@@ -415,6 +458,12 @@ function picture(result: DriverResult): { picture?: Picture } {
   const height = Number(result.structuredContent?.screenshot_height);
   if (!image?.data || !(width > 0) || !(height > 0)) return {};
   return { picture: { mimeType: image.mimeType ?? 'image/png', data: image.data, width, height } };
+}
+
+function rect(value: unknown): Rect | null {
+  const v = (value ?? {}) as Record<string, unknown>;
+  const [x, y, w, h] = [v.x, v.y, v.w ?? v.width, v.h ?? v.height].map(Number) as [number, number, number, number];
+  return [x, y, w, h].every(Number.isFinite) && w > 0 && h > 0 ? { x, y, w, h } : null;
 }
 
 function same(a: Look, b: Look): boolean {
