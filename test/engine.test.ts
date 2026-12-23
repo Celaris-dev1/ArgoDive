@@ -77,6 +77,22 @@ describe('dive', () => {
     expect(JSON.stringify(model.seen[1])).toContain('Nothing changed on the screen.');
   });
 
+  test('typing that never arrived is sent again with the window in front', async () => {
+    const pc = fakeComputer();
+    pc.state.ignoresQuietTyping = true;
+    const model = script(act({ do: 'type', n: 0, text: 'hello' }), ['give_up', { text: 'x' }]);
+    await dive('type hello', new Screen(pc.driver), model.ask, people());
+    expect(pc.state.value).toBe('hello');
+    expect(pc.ran()).toBe(2);
+  });
+
+  test('a click that changed nothing is not repeated behind the model’s back', async () => {
+    const pc = fakeComputer();
+    const model = script(act({ do: 'click', n: 0 }), ['give_up', { text: 'x' }]);
+    await dive('click', new Screen(pc.driver), model.ask, people());
+    expect(pc.ran()).toBe(1);
+  });
+
   test('refuses a number that is not on the screen', async () => {
     const pc = fakeComputer();
     const model = script(act({ do: 'click', n: 99 }), ['give_up', { text: 'x' }]);

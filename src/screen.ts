@@ -35,6 +35,11 @@ export type Action =
   | { do: 'window'; title: string }
   | { do: 'wait'; ms?: number };
 
+interface Step {
+  tool: string;
+  args: Record<string, unknown>;
+}
+
 const MAX_ELEMENTS = 400;
 const MAX_TREE_CHARS = 30_000;
 const MAX_PICTURE_SIDE = 1280;
@@ -62,6 +67,8 @@ export class Screen {
   private snapshot = '';
   private last: Look | null = null;
   private ready = false;
+  /** Programs that ignored quiet input; their windows are brought to the front from then on. */
+  private readonly needsFront = new Set<number>();
 
   constructor(
     private readonly driver: Driver,
@@ -159,24 +166,17 @@ export class Screen {
     const before = this.last ?? (await this.look(signal));
     const known = new Set(before.windows.map((w) => w.id));
     const notes: string[] = [];
-    let steps: { tool: string; args: Record<string, unknown> }[] = [];
+    let steps: Step[] = [];
     let stopped = false;
+    let sent: Step[] = [];
 
     const flush = async () => {
       if (steps.length === 0) return;
       if (!this.current) throw new DriverError('No window is open.');
       const batch = steps;
       steps = [];
-      const result = await this.driver.call(
-        'run_steps',
-        {
-          pid: this.current.pid,
-          window_id: this.popup ?? this.current.id,
-          steps: batch,
-          foreground_fallback: true,
-        },
-        signal,
-      );
+      sent = batch;
+      const result = await this.run(batch, signal);
       const done = result.structuredContent?.steps;
       const rows = Array.isArray(done) ? (done as { ok?: boolean; message?: string; popup?: unknown }[]) : [];
       this.popup = findPopup(result.structuredContent) ?? null;
@@ -226,9 +226,42 @@ export class Screen {
     if (same(before, look)) {
       await sleep(SETTLE_MS, signal);
       look = await this.look(signal);
-      if (same(before, look)) notes.push('Nothing changed on the screen.');
     }
+    if (same(before, look) && !stopped && sent.length > 0 && this.current && !this.needsFront.has(this.current.pid)) {
+      this.needsFront.add(this.current.pid);
+      // Typing that left no trace never arrived, so it is safe to send again. A click may have worked unseen.
+      if (sent.every((step) => step.tool === 'type_text')) {
+        await this.run(sent.map((step) => this.renew(step)), signal);
+        look = await this.look(signal);
+        if (same(before, look)) {
+          await sleep(SETTLE_MS, signal);
+          look = await this.look(signal);
+        }
+      }
+    }
+    if (same(before, look)) notes.push('Nothing changed on the screen.');
     return { report: notes.filter(Boolean).join(' ') || 'Done.', look };
+  }
+
+  private run(steps: readonly Step[], signal?: AbortSignal): Promise<DriverResult> {
+    if (!this.current) throw new DriverError('No window is open.');
+    return this.driver.call(
+      'run_steps',
+      {
+        pid: this.current.pid,
+        window_id: this.popup ?? this.current.id,
+        steps,
+        ...(this.needsFront.has(this.current.pid) ? { delivery_mode: 'foreground' } : { foreground_fallback: true }),
+      },
+      signal,
+    );
+  }
+
+  /** The same step aimed with the newest look; its old numbers stopped working when we looked again. */
+  private renew(step: Step): Step {
+    const old = step.args.element_token;
+    if (typeof old !== 'string') return step;
+    return { ...step, args: { ...step.args, element_token: `${this.snapshot}:${old.split(':')[1]}` } };
   }
 
   private token(n: number): string {
@@ -236,7 +269,7 @@ export class Screen {
     return `${this.snapshot}:${n}`;
   }
 
-  private step(action: Exclude<Action, { do: 'open' | 'window' | 'wait' }>) {
+  private step(action: Exclude<Action, { do: 'open' | 'window' | 'wait' }>): Step {
     switch (action.do) {
       case 'click': {
         const at =

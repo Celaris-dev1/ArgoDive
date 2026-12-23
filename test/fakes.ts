@@ -3,7 +3,7 @@ import type { Driver, DriverResult } from '../src/driver.ts';
 /** A one-window computer: a text box and the buttons Save, Send and a password field. */
 export function fakeComputer() {
   const calls: { tool: string; args: Record<string, unknown> }[] = [];
-  const state = { value: '', saved: false, looks: 0, extraWindow: false };
+  const state = { value: '', saved: false, looks: 0, extraWindow: false, ignoresQuietTyping: false };
   const row = (id: number, title: string) => ({ app_name: 'Notes', title, pid: 7, window_id: id, z_index: id, is_on_screen: true });
   const driver: Driver = {
     async call(tool, args = {}): Promise<DriverResult> {
@@ -22,6 +22,8 @@ export function fakeComputer() {
         const steps = args.steps as { tool: string; args: Record<string, unknown> }[];
         for (const step of steps) {
           if (step.tool === 'set_value') state.value = String(step.args.value);
+          if (step.tool === 'type_text' && (!state.ignoresQuietTyping || args.delivery_mode === 'foreground'))
+            state.value += String(step.args.text);
           if (step.tool === 'click' && String(step.args.element_token).endsWith(':1')) {
             state.saved = true;
             state.extraWindow = true;

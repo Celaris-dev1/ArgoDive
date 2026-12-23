@@ -2,7 +2,8 @@
 import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { startDriver } from '../src/driver.ts';
+import { resultText, startDriver } from '../src/driver.ts';
+import type { Driver } from '../src/driver.ts';
 import { ensureDriver } from '../src/install-driver.ts';
 import { Screen } from '../src/screen.ts';
 import type { Look } from '../src/screen.ts';
@@ -18,10 +19,21 @@ const timed = async <T>(what: string, work: () => Promise<T>): Promise<T> => {
 const describe = (look: Look) =>
   `${look.window?.app} "${look.window?.title}", picture ${look.picture ? `${look.picture.width}x${look.picture.height}, ${Math.round(look.picture.data.length / 1365)}KB` : 'none'}\n${look.tree.slice(0, 2500)}`;
 
-const driver = await startDriver(
+const real = await startDriver(
   process.env.DIVE_DRIVER ?? (await timed('download', () => ensureDriver(home))),
   join(home, 'driver-data'),
 );
+// Shows what each driver call took and said.
+const driver: Driver = {
+  ...real,
+  async call(tool, args, signal) {
+    const from = performance.now();
+    const result = await real.call(tool, args, signal);
+    const mode = args?.delivery_mode ? ` ${args.delivery_mode}` : '';
+    console.log(`  > ${tool}${mode} ${Math.round(performance.now() - from)}ms ${tool === 'run_steps' || result.isError ? JSON.stringify(result.structuredContent?.steps ?? resultText(result)).slice(0, 700) : ''}`);
+    return result;
+  },
+};
 let failed = '';
 try {
   const screen = new Screen(driver);
@@ -35,8 +47,19 @@ try {
     screen.act([{ do: 'type', n: Number(field), text: 'Argo Dive was here' }]),
   ));
   console.log(report, describe(look));
+  const written = look;
+  if (process.platform === 'win32') {
+    const menu = /\[(\d+)\] MenuItem "Edit"/.exec(look.tree)?.[1];
+    if (menu) {
+      ({ report, look } = await timed('menu', () => screen.act([{ do: 'click', n: Number(menu) }])));
+      console.log(report, describe(look));
+      if (!/Select All/i.test(look.tree)) failed = 'The Edit menu did not open.';
+    }
+    look = written;
+  }
   if (!look.picture) failed = 'There was no picture of the window.';
-  if (!look.tree.includes('Argo Dive was here')) failed = 'The typed text did not show up.';
+  // Notepad does not list its text, but marks its title once there is some.
+  if (!look.tree.includes('Argo Dive was here') && !look.window?.title.startsWith('*')) failed = 'The typed text did not show up.';
 } catch (error) {
   failed = error instanceof Error ? error.message : String(error);
 } finally {
