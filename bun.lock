@@ -5,11 +5,11 @@
     "": {
       "name": "argo-dive",
       "dependencies": {
-        "@fontsource-variable/geist": "^5.3.1",
-        "@fontsource-variable/shantell-sans": "5.3.1",
         "sherpa-onnx-node": "^2.0.4",
       },
       "devDependencies": {
+        "@fontsource-variable/geist": "^5.3.1",
+        "@fontsource-variable/shantell-sans": "5.3.1",
         "@types/bun": "^1.1.0",
         "electron": "45.0.0",
         "electron-builder": "26.15.3",

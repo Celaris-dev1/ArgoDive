@@ -1,0 +1,21 @@
+appId: top.argoai.dive
+productName: Argo Dive
+directories:
+  buildResources: installer
+  output: dist
+files:
+  - build/**
+  - package.json
+  - CREDITS.md
+# The voice engine is made of real files that Windows has to load by itself.
+asarUnpack:
+  - node_modules/sherpa-onnx-*/**
+electronLanguages: [en-US]
+win:
+  target: nsis
+  artifactName: Argo-Dive-Setup.exe
+nsis:
+  oneClick: true
+  perMachine: false
+linux:
+  target: dir

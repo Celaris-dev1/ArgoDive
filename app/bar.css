@@ -201,21 +201,23 @@
 }
 
 /* Which parts each moment needs */
-.bar :is(.text, .deaf, .ideas, .keys, .choice, .again, .stop, .close, .send),
+.bar :is(.text, .deaf, .privacy, .ideas, .keys, .choice, .again, .stop, .close, .send),
 .bar:not(.open) :is(textarea, .mic),
 .bar.open.typing .mic,
+.bar.open[data-mode='invite'] .mic,
 .bar.open.listening .mic {
   display: none;
 }
 .bar.open:is(.typing, .listening) .send,
-.bar:is([data-mode='done'], [data-mode='failed'], [data-mode='hello']) .close,
+.bar:is([data-mode='done'], [data-mode='failed'], [data-mode='hello'], [data-mode='invite']) .close,
 .bar[data-mode='working']:not(.open) .stop,
 .bar[data-mode='done'] .mic {
   display: grid;
 }
-.bar:is([data-mode='hello'], [data-mode='asking'], [data-mode='confirm'], [data-mode='done'], [data-mode='failed']) .text,
+.bar:is([data-mode='hello'], [data-mode='asking'], [data-mode='invite'], [data-mode='confirm'], [data-mode='done'], [data-mode='failed']) .text,
 .bar[data-mode='working']:not(.open) .text,
 .bar.deafened .deaf,
+.bar[data-mode='invite'] .privacy,
 .bar[data-mode='failed'] .again {
   display: block;
 }
@@ -273,13 +275,13 @@
 }
 
 /* Asking: the question is the biggest thing on the bar. */
-.bar:is([data-mode='hello'], [data-mode='asking'], [data-mode='confirm']) .visor {
+.bar:is([data-mode='hello'], [data-mode='asking'], [data-mode='invite'], [data-mode='confirm']) .visor {
   padding-top: 12px;
 }
-.bar:is([data-mode='hello'], [data-mode='asking'], [data-mode='confirm']) .face {
+.bar:is([data-mode='hello'], [data-mode='asking'], [data-mode='invite'], [data-mode='confirm']) .face {
   margin-top: 0;
 }
-.bar:is([data-mode='hello'], [data-mode='asking'], [data-mode='confirm']) .text {
+.bar:is([data-mode='hello'], [data-mode='asking'], [data-mode='invite'], [data-mode='confirm']) .text {
   padding: 3px 8px 4px 0;
   font-size: 18px;
   line-height: 26px;
@@ -297,7 +299,7 @@
 }
 
 /* The first meeting */
-.bar[data-mode='hello'] .text {
+.bar:is([data-mode='hello'], [data-mode='invite']) .text {
   padding-right: 40px;
 }
 .bar[data-mode='hello'] .ideas {
@@ -348,6 +350,12 @@
   position: absolute;
   top: 6px;
   right: 6px;
+}
+
+.bar .privacy {
+  padding: 2px 8px 10px 0;
+  font-size: 14px;
+  color: var(--hush);
 }
 
 .bar.deafened .face {

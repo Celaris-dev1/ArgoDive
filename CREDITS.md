@@ -1,0 +1,9 @@
+# Credits
+
+Argo Dive is built with:
+
+- [Parakeet TDT-CTC 110M](https://huggingface.co/nvidia/parakeet-tdt_ctc-110m) by NVIDIA and Suno, for turning speech into words. Licensed under [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/). Dive uses a smaller 8-bit version converted by the sherpa-onnx project.
+- [sherpa-onnx](https://github.com/k2-fsa/sherpa-onnx), Apache 2.0.
+- [Cua Driver](https://github.com/trycua/cua), MIT.
+- [Electron](https://github.com/electron/electron), MIT.
+- [Geist](https://github.com/vercel/geist-font) and [Shantell Sans](https://github.com/arrowtype/shantell-sans), SIL Open Font License 1.1.

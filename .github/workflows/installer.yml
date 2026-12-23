@@ -1,0 +1,36 @@
+name: installer
+
+# Builds the Windows installer, installs it and uses the installed app.
+on:
+  push:
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.4
+      - run: bun install --frozen-lockfile
+      - run: bun run installer --win
+      - name: Install it
+        shell: pwsh
+        run: |
+          Start-Process dist/Argo-Dive-Setup.exe -ArgumentList /S -Wait
+          Get-ChildItem "$env:LOCALAPPDATA\Programs" -Recurse -Filter *.exe | Select-Object FullName, Length | Format-List
+      - name: Use it
+        shell: pwsh
+        run: bun test/installed.ts "$env:LOCALAPPDATA\Programs\argo-dive\Argo Dive.exe"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: shots
+          path: shots
+          if-no-files-found: ignore
+      - uses: actions/upload-artifact@v4
+        with:
+          name: installer
+          path: dist/Argo-Dive-Setup.exe

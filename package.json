@@ -1,6 +1,6 @@
 {
   "name": "argo-dive",
-  "version": "0.0.1",
+  "version": "0.1.0",
   "private": true,
   "description": "Say what you want done and watch it happen on your own computer.",
   "type": "module",
@@ -10,11 +10,14 @@
   "scripts": {
     "app": "bun app/build.ts && electron .",
     "build": "bun app/build.ts",
+    "installer": "bun app/build.ts && electron-builder --publish never",
     "start": "bun run src/main.ts",
     "test": "bun test",
     "typecheck": "tsc --noEmit"
   },
   "devDependencies": {
+    "@fontsource-variable/geist": "^5.3.1",
+    "@fontsource-variable/shantell-sans": "5.3.1",
     "@types/bun": "^1.1.0",
     "electron": "45.0.0",
     "electron-builder": "26.15.3",
@@ -24,9 +27,9 @@
     "bun": ">=1.1.0"
   },
   "dependencies": {
-    "@fontsource-variable/geist": "^5.3.1",
-    "@fontsource-variable/shantell-sans": "5.3.1",
     "sherpa-onnx-node": "^2.0.4"
   },
-  "main": "build/main.js"
+  "main": "build/main.js",
+  "author": "Argo",
+  "productName": "Argo Dive"
 }

@@ -4,7 +4,7 @@ import type { Rect } from '../src/screen.ts';
 export type { Mark, Rect };
 
 /** What the bar shows. The main process decides it; the page only draws it. */
-export type Mode = 'rest' | 'hello' | 'ready' | 'working' | 'asking' | 'confirm' | 'done' | 'failed';
+export type Mode = 'rest' | 'invite' | 'hello' | 'ready' | 'working' | 'asking' | 'confirm' | 'done' | 'failed';
 
 export interface BarState {
   mode: Mode;

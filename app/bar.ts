@@ -29,6 +29,15 @@ export function agreeLabel(about: string): string {
   return verb && !['Do', 'Are', 'Is', 'The', 'This', 'I', 'It', 'You', 'Your', 'Should', 'Can'].includes(verb) ? verb : 'Go ahead';
 }
 
+function hint(state: BarState): string {
+  if (state.mode === 'invite') return 'DIVE-XXXX-XXXX-XXXX';
+  if (state.loading !== undefined) return `Getting voice ready, ${Math.round(state.loading * 100)}%`;
+  if (state.mic) return 'Listening';
+  if (state.mode === 'asking') return 'Your answer';
+  if (state.mode === 'working') return 'What should change?';
+  return state.mode === 'hello' ? 'Or type it' : 'What do you want done?';
+}
+
 export function mountBar(host: HTMLElement, { bridge, mic: openMic = startMic, mac = false }: BarOptions) {
   host.innerHTML = `
     <div class="bar" data-mode="rest" data-spot="bottom">
@@ -39,6 +48,7 @@ export function mountBar(host: HTMLElement, { bridge, mic: openMic = startMic, m
             <p class="text" role="status"></p>
             <p class="deaf"><span></span><button class="link allow" type="button">Allow it</button></p>
             <textarea rows="1" autocomplete="off" spellcheck="false"></textarea>
+            <p class="privacy">While Dive works, pictures of your screen go to its AI. Your voice stays on this computer.</p>
             <div class="ideas">${IDEAS.map((idea) => `<button type="button">${idea}</button>`).join('')}</div>
             <p class="keys"></p>
             <div class="choice"><button class="soft no" type="button">Don't</button><button class="strong yes" type="button"></button></div>
@@ -125,7 +135,7 @@ export function mountBar(host: HTMLElement, { bridge, mic: openMic = startMic, m
   const mood = (s: BarState): Mood => {
     if (s.mic) return 'listening';
     if (s.held && s.mode === 'working') return 'held';
-    if (s.mode === 'confirm') return 'asking';
+    if (s.mode === 'confirm' || s.mode === 'invite') return 'asking';
     return s.mode === 'hello' ? 'ready' : s.mode;
   };
 
@@ -137,7 +147,7 @@ export function mountBar(host: HTMLElement, { bridge, mic: openMic = startMic, m
       bar.dataset.mode = next.mode;
       bar.classList.toggle('listening', next.mic);
       bar.classList.toggle('open', next.input);
-      bar.classList.toggle('loading', next.loading !== undefined && next.input);
+      bar.classList.toggle('loading', next.loading !== undefined && next.input && next.mode !== 'invite');
       bar.classList.toggle('deafened', Boolean(next.deaf) && next.input);
       bar.classList.toggle('blocked', next.deaf === 'blocked');
       bar.style.setProperty('--loaded', String(next.loading ?? 0));
@@ -146,18 +156,7 @@ export function mountBar(host: HTMLElement, { bridge, mic: openMic = startMic, m
       $('.yes').textContent = agreeLabel(next.text);
       if (next.mic) input.value = next.words;
       else if (!next.input || (entered && next.mode !== 'ready')) input.value = '';
-      input.placeholder =
-        next.loading !== undefined
-          ? `Getting voice ready, ${Math.round(next.loading * 100)}%`
-          : next.mic
-            ? 'Listening'
-            : next.mode === 'asking'
-              ? 'Your answer'
-              : next.mode === 'working'
-                ? 'What should change?'
-                : next.mode === 'hello'
-                  ? 'Or type it'
-                  : 'What do you want done?';
+      input.placeholder = hint(next);
       input.ariaLabel = input.placeholder;
       face.ariaLabel = next.mode === 'working' ? 'Change something' : 'Talk to Dive';
       bar.classList.toggle('typing', !next.mic && input.value.trim() !== '');

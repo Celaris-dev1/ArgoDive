@@ -47,6 +47,11 @@ export class Session {
     else this.set({ mode: 'ready', text: '', mic: talk, input: true, words: '', deaf: undefined });
   }
 
+  /** Dive cannot start before it has been let in. */
+  invite(text = 'Paste your invite code') {
+    this.set({ mode: 'invite', text, input: true });
+  }
+
   /** The first time Dive runs. */
   hello() {
     this.set({ mode: 'hello', input: true });

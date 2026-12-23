@@ -13,10 +13,12 @@ import { Screen } from '../src/screen.ts';
 import type { Action, Rect } from '../src/screen.ts';
 import { ensureSpeech } from '../src/speech.ts';
 import type { FromEars, ToEars } from './ears.ts';
+import { checkInvite, forgetInvite, loadInvite, saveInvite, tidy } from './invite.ts';
 import { Session } from './session.ts';
 import { SETTINGS, SPOTS } from './state.ts';
 import type { Drawing, Settings, Spot } from './state.ts';
 
+const GATEWAY = process.env.DIVE_BASE_URL || 'https://argoai.top/dive/v1';
 const BAR = { width: 580, height: 420 };
 /** The work goes on once the mouse has been still this long. */
 const STILL_MS = 1_400;
@@ -39,6 +41,7 @@ function loadSettings(): Settings {
 
 export async function start() {
   let settings = loadSettings();
+  let key = process.env.DIVE_API_KEY || (await loadInvite(home));
   function keep(change: Partial<Settings>) {
     settings = { ...settings, ...change };
     mkdirSync(home, { recursive: true });
@@ -168,8 +171,6 @@ export async function start() {
   let current: Screen | null = null;
   const session: Session = new Session(
     async (task, hooks, signal) => {
-      const apiKey = process.env.DIVE_API_KEY;
-      if (!apiKey) return { ok: false, text: "Argo Dive isn't open yet.", steps: 0 };
       // Keys typed for the person must reach their app, not this bar.
       bar.blur();
       draw({ type: 'clear' });
@@ -181,8 +182,8 @@ export async function start() {
           task,
           screen,
           connect({
-            baseUrl: process.env.DIVE_BASE_URL || 'https://argoai.top/dive/v1',
-            apiKey,
+            baseUrl: GATEWAY,
+            apiKey: key,
             models: process.env.DIVE_MODEL?.split(',') ?? ['glm-5.3-flash', 'deepseek-v4.1-flash'],
           }),
           {
@@ -257,15 +258,27 @@ export async function start() {
   }
   function open() {
     if (!current) settle();
-    if (!settings.met) keep({ met: true });
     bar.show();
     bar.focus();
+    if (!key) return session.invite();
+    if (!settings.met) keep({ met: true });
     talk();
     session.open(true);
   }
 
+  async function letIn(typed: string) {
+    const code = tidy(typed);
+    const answer = await checkInvite(GATEWAY, code);
+    if (answer !== 'good') return session.invite(answer === 'bad' ? "That code didn't work" : "Argo Dive can't be reached. Check your internet.");
+    key = code;
+    await saveInvite(home, code).catch(() => {});
+    void listen().catch(() => {});
+    session.hello();
+  }
+
   /** The last words are worked out from everything that was said before they are used. */
   async function submit(text: string) {
+    if (!key) return letIn(text);
     if (!text && ears) {
       const words = await new Promise<string>((resolve) => {
         final = resolve;
@@ -291,7 +304,7 @@ export async function start() {
   fromBar('typing', () => session.typing());
   fromBar('stop', () => session.stop());
   fromBar('close', () => {
-    if (!settings.met) keep({ met: true });
+    if (key && !settings.met) keep({ met: true });
     session.close();
   });
   fromBar('again', () => session.again());
@@ -394,7 +407,8 @@ export async function start() {
   shortcut(settings.shortcut);
   bar.webContents.send('settings', settings);
   put(settings.spot);
-  if (!settings.met) session.hello();
+  if (!key) session.invite();
+  else if (!settings.met) session.hello();
   app.on('second-instance', open);
   app.on('will-quit', () => {
     globalShortcut.unregisterAll();
@@ -402,4 +416,10 @@ export async function start() {
   });
   // Ready before the first request, so it does not wait for this.
   void control().catch(() => {});
+  if (key) void listen().catch(() => {});
+  // A code that was taken back is asked for again.
+  if (key && !process.env.DIVE_API_KEY && (await checkInvite(GATEWAY, key)) === 'bad') {
+    key = '';
+    forgetInvite(home);
+  }
 }
