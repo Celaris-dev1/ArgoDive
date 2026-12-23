@@ -126,6 +126,43 @@ describe('dive', () => {
     expect(pc.ran()).toBe(1);
   });
 
+  test('an app that refuses direct text and quiet keys is typed into the way a person would', async () => {
+    const pc = fakeComputer();
+    Object.assign(pc.state, { likeNotepad: true, value: 'old' });
+    const model = script(act({ do: 'set', n: 0, text: 'new' }, { do: 'type', n: 0, text: '!' }), ['give_up', { text: 'x' }]);
+    await dive('replace it', new Screen(pc.driver), model.ask, people());
+    expect(pc.state.value).toBe('new!');
+  });
+
+  test('never replaces text by hand while another window is in front', async () => {
+    const pc = fakeComputer();
+    const screen = new Screen(pc.driver);
+    await screen.look();
+    Object.assign(pc.state, { likeNotepad: true, value: 'old', front: 9 });
+    const { report } = await screen.act([{ do: 'set', n: 0, text: 'new' }]);
+    expect(report).toContain('Another window is in front');
+    expect(pc.state.value).toBe('old');
+  });
+
+  test('a button is never treated as a text field', async () => {
+    const pc = fakeComputer();
+    pc.state.likeNotepad = true;
+    await new Screen(pc.driver).act([{ do: 'set', n: 1, text: 'new' }]);
+    expect(pc.state).toMatchObject({ saved: false, value: '' });
+  });
+
+  test('a step that keeps failing is run twice at most, and then the work ends', async () => {
+    const pc = fakeComputer();
+    pc.state.likeNotepad = true;
+    const again = act({ do: 'set', n: 1, text: 'new' });
+    const model = script(...Array.from({ length: 20 }, () => again));
+    const outcome = await dive('write', new Screen(pc.driver), model.ask, people());
+    expect(pc.ran()).toBe(2);
+    expect(model.seen.length).toBe(8);
+    expect(outcome).toMatchObject({ ok: false, text: 'I got stuck, so I stopped.' });
+    expect(JSON.stringify(model.seen[3])).toContain('another way');
+  });
+
   test('refuses a number that is not on the screen', async () => {
     const pc = fakeComputer();
     const model = script(act({ do: 'click', n: 99 }), ['give_up', { text: 'x' }]);

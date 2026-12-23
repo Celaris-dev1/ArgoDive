@@ -64,6 +64,16 @@ try {
   }
   console.log(report, describe(look));
   if (!look.tree.includes('Typed over it') || look.tree.includes('was here')) failed = 'The menu did not select the text.';
+  if (process.platform === 'win32') {
+    // Notepad takes neither a direct text change nor quiet shortcuts.
+    const area = () => Number(/\[(\d+)\] (?:document|edit|text)\b/i.exec(look.tree)?.[1]);
+    ({ report, look } = await timed('replace', () => screen.act([{ do: 'set', n: area(), text: 'Replaced once' }])));
+    console.log(report, describe(look));
+    if (!look.tree.includes('Replaced once') || look.tree.includes('Typed over')) failed ||= 'The text was not replaced.';
+    ({ report, look } = await timed('shortcut', () => screen.act([{ do: 'click', n: area() }, { do: 'keys', keys: 'ctrl+a' }, { do: 'type', text: 'Replaced twice' }])));
+    console.log(report, describe(look));
+    if (!look.tree.includes('Replaced twice') || look.tree.includes('once')) failed ||= 'The shortcut did not work.';
+  }
   look = written;
   if (!look.picture) failed = 'There was no picture of the window.';
   // Notepad does not list its text, but marks its title once there is some.

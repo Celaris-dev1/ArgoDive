@@ -3,13 +3,13 @@ import type { Driver, DriverResult } from '../src/driver.ts';
 /** A one-window computer: a text box and the buttons Save, Send and a password field. */
 export function fakeComputer() {
   const calls: { tool: string; args: Record<string, unknown> }[] = [];
-  const state = { value: '', saved: false, looks: 0, extraWindow: false, ignoresQuietTyping: false };
+  const state = { value: '', saved: false, looks: 0, extraWindow: false, ignoresQuietTyping: false, likeNotepad: false, front: 1, selected: false };
   const row = (id: number, title: string) => ({ app_name: 'Notes', title, pid: 7, window_id: id, z_index: id, is_on_screen: true });
   const driver: Driver = {
     async call(tool, args = {}): Promise<DriverResult> {
       calls.push({ tool, args });
       if (tool === 'list_windows')
-        return { structuredContent: { windows: [row(1, 'Note'), ...(state.extraWindow ? [row(2, 'Saved')] : [])] } };
+        return { structuredContent: { windows: [row(1, 'Note'), ...(state.front === 1 ? [] : [row(9, 'Chat')]), ...(state.extraWindow ? [row(2, 'Saved')] : [])] } };
       if (tool === 'get_window_state') {
         state.looks += 1;
         const tree =
@@ -20,7 +20,11 @@ export function fakeComputer() {
       }
       if (tool === 'run_steps') {
         const steps = args.steps as { tool: string; args: Record<string, unknown> }[];
+        const done: { ok: boolean; message?: string }[] = [];
         for (const step of steps) {
+          const refusal = { set_value: 'set_value: element [0] does not implement ValuePattern', hotkey: "PostMessage is ignored by this target's input pipeline." }[step.tool];
+          if (state.likeNotepad && refusal) return { isError: true, structuredContent: { steps: [...done, { ok: false, message: refusal }] } };
+          done.push({ ok: true });
           if (step.tool === 'set_value') state.value = String(step.args.value);
           if (step.tool === 'type_text' && (!state.ignoresQuietTyping || args.delivery_mode === 'foreground'))
             state.value += String(step.args.text);
@@ -30,6 +34,10 @@ export function fakeComputer() {
           }
         }
         return { structuredContent: { steps: steps.map(() => ({ ok: true })) } };
+      }
+      if (args.scope === 'desktop') {
+        if (tool === 'hotkey') state.selected = true;
+        if (tool === 'type_text') state.value = state.selected ? String(args.text) : state.value + String(args.text);
       }
       return {};
     },

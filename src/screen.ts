@@ -48,6 +48,10 @@ export type Action =
 
 /** Keys that act on the cursor or the selection must be real ones; quiet typing inserts beside a selection. */
 const REAL_KEYS = { delivery_mode: 'foreground' };
+/** What the driver says when a Windows app, such as Notepad, takes neither quiet keys nor a direct text change. */
+const NO_QUIET_KEYS = /ignored by this target's input pipeline/;
+const NO_DIRECT_TEXT = /does not implement ValuePattern/;
+const TEXT_AREA = /^(document|edit|text)\b/i;
 
 interface Step {
   tool: string;
@@ -200,7 +204,7 @@ export class Screen {
   }
 
   /** Runs the actions in order, stops at the first that fails, then looks again. */
-  async act(actions: readonly Action[], signal?: AbortSignal): Promise<{ report: string; look: Look }> {
+  async act(actions: readonly Action[], signal?: AbortSignal): Promise<{ report: string; look: Look; stuck: boolean }> {
     const before = this.last ?? (await this.look(signal));
     const known = new Set(before.windows.map((w) => w.id));
     const notes: string[] = [];
@@ -220,15 +224,24 @@ export class Screen {
       const batch = steps;
       steps = [];
       sent = batch;
-      const result = await this.run(batch, signal);
-      const done = result.structuredContent?.steps;
-      const rows = Array.isArray(done) ? (done as { ok?: boolean; message?: string; popup?: unknown }[]) : [];
-      this.popup = findPopup(result.structuredContent) ?? null;
-      const failed = rows.find((row) => row.ok === false);
-      const ran = rows.filter((row) => row.ok).length;
-      if (failed || result.isError || rows.length === 0) {
-        stopped = true;
-        notes.push(`${ran} of ${batch.length} actions worked, then: ${failed?.message ?? resultText(result)}`);
+      let ran = 0;
+      while (ran < batch.length) {
+        const result = await this.run(batch.slice(ran), signal);
+        const done = result.structuredContent?.steps;
+        const rows = Array.isArray(done) ? (done as { ok?: boolean; message?: string; popup?: unknown }[]) : [];
+        this.popup = findPopup(result.structuredContent) ?? null;
+        ran += rows.filter((row) => row.ok).length;
+        const failed = rows.find((row) => row.ok === false);
+        const step = batch[ran];
+        if (failed && step && (await this.byHand(step, failed.message ?? '', signal))) {
+          ran += 1;
+          continue;
+        }
+        if (failed || result.isError || rows.length === 0) {
+          stopped = true;
+          notes.push(`${ran} of ${batch.length} actions worked, then: ${failed?.message ?? resultText(result)}`);
+        }
+        return;
       }
     };
 
@@ -299,8 +312,9 @@ export class Screen {
         }
       }
     }
-    if (same(before, look)) notes.push('Nothing changed on the screen.');
-    return { report: notes.filter(Boolean).join(' ') || 'Done.', look };
+    const still = same(before, look);
+    if (still) notes.push('Nothing changed on the screen.');
+    return { report: notes.filter(Boolean).join(' ') || 'Done.', look, stuck: still || stopped };
   }
 
   /** A new window shows up before its contents do; waits until two looks in a row agree. */
@@ -328,6 +342,39 @@ export class Screen {
       },
       signal,
     );
+  }
+
+  /** Does a step the app refused the way a person would, with the window in front; false when that would not help. */
+  private async byHand(step: Step, refusal: string, signal?: AbortSignal): Promise<boolean> {
+    const press = (keys: string[]) =>
+      keys.length > 1
+        ? this.call('hotkey', { keys, scope: 'desktop' }, signal)
+        : this.call('press_key', { key: keys[0], scope: 'desktop' }, signal);
+    if (NO_QUIET_KEYS.test(refusal) && (step.tool === 'hotkey' || step.tool === 'press_key')) {
+      await this.toFront(signal);
+      await press(Array.isArray(step.args.keys) ? (step.args.keys as string[]) : [String(step.args.key)]);
+      return true;
+    }
+    const target = step.args.element_token;
+    if (!NO_DIRECT_TEXT.test(refusal) || step.tool !== 'set_value' || typeof target !== 'string') return false;
+    if (!TEXT_AREA.test(this.label(Number(target.split(':')[1])))) return false;
+    const clicked = await this.run([{ tool: 'click', args: { element_token: target, count: 1, ...REAL_KEYS } }], signal);
+    if (clicked.isError) return false;
+    // Everything in the field is about to be replaced, so make sure the keys go to this window.
+    await this.toFront(signal);
+    await press(['ctrl', 'a']);
+    const text = String(step.args.value);
+    if (text) await this.call('type_text', { text, scope: 'desktop' }, signal);
+    else await press(['delete']);
+    return true;
+  }
+
+  /** Keys sent to the screen go to whatever is in front, so this fails when another window took that place. */
+  private async toFront(signal?: AbortSignal): Promise<void> {
+    if (!this.current) throw new DriverError('No window is open.');
+    if (this.popup !== null) return;
+    await this.call('bring_to_front', { pid: this.current.pid, window_id: this.current.id }, signal);
+    if ((await this.windows(signal))[0]?.id !== this.current.id) throw new DriverError('Another window is in front.');
   }
 
   /** The same step aimed with the newest look; its old numbers stopped working when we looked again. */

@@ -38,6 +38,12 @@ export interface Outcome {
 const MAX_STEPS = 40;
 /** How often a "done" that the screen does not back up is sent back before the person is told. */
 const MAX_REJECTIONS = 2;
+/** The same step is tried this often without effect before it is no longer run. */
+const MAX_REPEATS = 2;
+/** This many steps in a row without effect end the work. */
+const MAX_STUCK = 8;
+
+const STUCK = 'I got stuck, so I stopped.';
 
 const SYSTEM = `You use the person's computer for them. Each turn you get a picture of the current window and a list of its parts, numbered like [12].
 - Use act to work. Put every action you are already sure of in one act call, in order; stop where you need to see the result first.
@@ -177,6 +183,8 @@ export async function dive(
   const log: string[] = [];
   let look = await screen.look(signal);
   let rejections = 0;
+  let stuck = 0;
+  let repeated = { plan: '', times: 0 };
 
   const tools = hooks.mark ? [ACT, MARK, ASK, DONE, GIVE_UP] : [ACT, ASK, DONE, GIVE_UP];
   /** Takes in what the person just added; true when there was something. */
@@ -267,6 +275,13 @@ export async function dive(
       }
     }
 
+    const same = JSON.stringify(plan);
+    if (repeated.plan === same && repeated.times >= MAX_REPEATS) {
+      if (++stuck >= MAX_STUCK) return { ok: false, text: STUCK, steps };
+      reply(`Not run: this exact step already failed ${repeated.times} times. Do it another way, or call give_up.`);
+      continue;
+    }
+
     // Nothing moves while the person is still talking, and what they said may change the plan.
     await hooks.quiet?.();
     const added = hooks.notes?.() ?? [];
@@ -284,6 +299,14 @@ export async function dive(
     hooks.event?.({ type: 'acted', report: result.report, actMs: Math.round(performance.now() - acting) });
     log.push(`${saying}: ${JSON.stringify(plan)} -> ${result.report}`);
     reply(result.report);
+    // Waiting for something slow is not being stuck.
+    if (!result.stuck || plan.every((action) => action.do === 'wait')) {
+      stuck = 0;
+      repeated = { plan: '', times: 0 };
+      continue;
+    }
+    repeated = { plan: same, times: repeated.plan === same ? repeated.times + 1 : 1 };
+    if (++stuck >= MAX_STUCK) return { ok: false, text: STUCK, steps };
   }
   return { ok: false, text: 'I stopped because this was taking too many steps.', steps: MAX_STEPS };
 }
