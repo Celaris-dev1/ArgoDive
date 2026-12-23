@@ -62,6 +62,15 @@ describe('dive', () => {
     expect(pc.ran()).toBe(0);
   });
 
+  test('asks before a menu item that deletes', async () => {
+    const pc = fakeComputer();
+    const person = people(false);
+    const model = script(act({ do: 'menu', path: ['File', 'Delete'] }), ['give_up', { text: 'x' }]);
+    await dive('tidy up', new Screen(pc.driver), model.ask, person);
+    expect(person.asked).toEqual(['Use the menu File > Delete']);
+    expect(pc.calls.some((c) => c.tool === 'invoke_menu')).toBe(false);
+  });
+
   test('never types into a password field', async () => {
     const pc = fakeComputer();
     const person = people();

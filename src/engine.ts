@@ -30,6 +30,7 @@ const SYSTEM = `You use the person's computer for them. Each turn you get a pict
 - Use act to work. Put every action you are already sure of in one act call, in order; stop where you need to see the result first.
 - Point at things by number. Use x and y (pixels of the picture) only for something that has no number.
 - Numbers change after every act, so always use the newest list.
+- For the menu bar, use menu with the whole path instead of clicking menus open.
 - To fill a field, use set with its number, or click it and then type.
 - Read what happened. If nothing changed or an action failed, try another way instead of repeating it.
 - Set confirm before anything that sends, posts, pays, orders, deletes, installs or changes an account. Say exactly what will happen.
@@ -57,9 +58,9 @@ const ACT: Tool = {
             properties: {
               do: {
                 type: 'string',
-                enum: ['click', 'type', 'set', 'keys', 'scroll', 'open', 'window', 'wait'],
+                enum: ['click', 'type', 'set', 'keys', 'menu', 'scroll', 'open', 'window', 'wait'],
                 description:
-                  'type: add text where the cursor is, or in n. set: replace all text in n. keys: press keys such as enter or ctrl+l. open: start an app or a web address. window: switch to an open window by title.',
+                  'type: add text where the cursor is, or in n. set: replace all text in n. keys: press keys such as enter or ctrl+l. menu: run an item of the window's menu bar by its path. open: start an app or a web address. window: switch to an open window by title.',
               },
               n: { type: 'integer', description: 'Number of the target.' },
               x: { type: 'number' },
@@ -68,6 +69,7 @@ const ACT: Tool = {
               count: { type: 'integer', description: '2 for a double click, 3 to select a line.' },
               text: { type: 'string' },
               keys: { type: 'string' },
+              path: { type: 'array', items: { type: 'string' }, description: 'For menu, such as ["File", "Save As..."].' },
               direction: { type: 'string', enum: ['up', 'down', 'left', 'right'] },
               amount: { type: 'integer' },
               name: { type: 'string', description: 'For open: app name or web address.' },
@@ -269,6 +271,10 @@ export function toAction(value: unknown): Action | null {
     case 'keys': {
       const keys = v.keys ?? v.text;
       return typeof keys === 'string' && keys.trim() ? { do: 'keys', keys } : null;
+    }
+    case 'menu': {
+      const path = Array.isArray(v.path) ? v.path.filter((part): part is string => typeof part === 'string' && part !== '') : [];
+      return path.length > 0 ? { do: 'menu', path } : null;
     }
     case 'scroll': {
       const direction = v.direction;

@@ -48,15 +48,15 @@ try {
   ));
   console.log(report, describe(look));
   const written = look;
-  if (process.platform === 'win32') {
-    const menu = /\[(\d+)\] MenuItem "Edit"/.exec(look.tree)?.[1];
-    if (menu) {
-      ({ report, look } = await timed('menu', () => screen.act([{ do: 'click', n: Number(menu) }])));
-      console.log(report, describe(look));
-      if (!/Select All/i.test(look.tree)) failed = 'The Edit menu did not open.';
-    }
-    look = written;
-  }
+  ({ report, look } = await timed('menu', () =>
+    screen.act([
+      { do: 'menu', path: ['Edit', process.platform === 'win32' ? 'Select All' : 'Select all'] },
+      { do: 'type', text: 'Typed over it' },
+    ]),
+  ));
+  console.log(report, describe(look));
+  if (!look.tree.includes('Typed over it') || look.tree.includes('was here')) failed = 'The menu did not select the text.';
+  look = written;
   if (!look.picture) failed = 'There was no picture of the window.';
   // Notepad does not list its text, but marks its title once there is some.
   if (!look.tree.includes('Argo Dive was here') && !look.window?.title.startsWith('*')) failed = 'The typed text did not show up.';

@@ -30,6 +30,7 @@ export type Action =
   | { do: 'type'; text: string; n?: number }
   | { do: 'set'; n: number; text: string }
   | { do: 'keys'; keys: string }
+  | { do: 'menu'; path: string[] }
   | { do: 'scroll'; direction: 'up' | 'down' | 'left' | 'right'; amount?: number; n?: number }
   | { do: 'open'; name: string }
   | { do: 'window'; title: string }
@@ -191,6 +192,11 @@ export class Screen {
     for (const action of actions) {
       if (stopped) break;
       try {
+        if (action.do === 'menu') {
+          await flush();
+          if (!stopped) await this.menu(action.path, signal);
+          continue;
+        }
         if (action.do === 'open') {
           await flush();
           if (!stopped) notes.push(await this.open(action.name, known, signal));
@@ -269,7 +275,7 @@ export class Screen {
     return `${this.snapshot}:${n}`;
   }
 
-  private step(action: Exclude<Action, { do: 'open' | 'window' | 'wait' }>): Step {
+  private step(action: Exclude<Action, { do: 'menu' | 'open' | 'window' | 'wait' }>): Step {
     switch (action.do) {
       case 'click': {
         const at =
@@ -307,6 +313,11 @@ export class Screen {
           },
         };
     }
+  }
+
+  private async menu(path: string[], signal?: AbortSignal): Promise<void> {
+    if (!this.current) throw new DriverError('No window is open.');
+    await this.call('invoke_menu', { pid: this.current.pid, window_id: this.current.id, path }, signal);
   }
 
   private async switchTo(title: string, signal?: AbortSignal): Promise<string> {

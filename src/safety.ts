@@ -19,6 +19,7 @@ export function judge(actions: readonly Action[], app: string, label: (n: number
   }
   for (const action of actions) {
     if (action.do === 'click' && RISKY.test(label(action.n))) return { kind: 'ask', about: `Press ${short(label(action.n))}` };
+    if (action.do === 'menu' && RISKY.test(action.path.join(' '))) return { kind: 'ask', about: `Use the menu ${action.path.join(' > ')}` };
     if (action.do === 'type' && TERMINAL.test(app)) return { kind: 'ask', about: `Type in ${app}: ${action.text}` };
   }
   return { kind: 'ok' };
