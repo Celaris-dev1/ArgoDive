@@ -50,9 +50,8 @@ try {
   const written = look;
   if (process.platform === 'win32') {
     // Notepad's menus open outside its window, so this goes through the whole screen.
-    const edit = Number(/\[(\d+)\] MenuItem "Edit"/.exec(look.tree)?.[1]);
-    await timed('open menu', () => screen.act([{ do: 'click', n: edit }]));
-    ({ report, look } = await timed('whole screen', () => screen.act([{ do: 'screen' }])));
+    await timed('whole screen', () => screen.act([{ do: 'screen' }]));
+    ({ report, look } = await timed('open menu', () => screen.act([{ do: 'keys', keys: 'alt+e' }])));
     console.log(report, `whole=${look.whole}`, `${look.picture?.width}x${look.picture?.height}`);
     if (look.picture) await Bun.write('whole-screen.png', Buffer.from(look.picture.data, 'base64'));
     ({ report } = await timed('menu key', () => screen.act([{ do: 'keys', keys: 'a' }, { do: 'type', text: 'Typed over it' }])));

@@ -29,7 +29,7 @@ const MAX_REJECTIONS = 2;
 const SYSTEM = `You use the person's computer for them. Each turn you get a picture of the current window and a list of its parts, numbered like [12].
 - Use act to work. Put every action you are already sure of in one act call, in order; stop where you need to see the result first.
 - Point at things by number. Use x and y (pixels of the picture) only for something that has no number.
-- If a menu, pop-up or the taskbar is not in the picture, use screen to see everything and point with x and y; use window to go back. Keyboard shortcuts are often quicker.
+- If a menu does not run or a pop-up or the taskbar is not in the picture, use screen first, then open the menu there and point with x and y; use window to go back. Keyboard shortcuts are often quicker.
 - Numbers change after every act, so always use the newest list.
 - For the menu bar, use menu with the whole path instead of clicking menus open.
 - To fill a field, use set with its number, or click it and then type.
