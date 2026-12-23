@@ -4,6 +4,11 @@ name: installer
 # default branch, that same installer is published as a beta release.
 on:
   push:
+  workflow_dispatch:
+    inputs:
+      code:
+        description: A short-lived invite code, to try the installed app with the real AI
+        required: true
 permissions:
   contents: read
 jobs:
@@ -25,6 +30,16 @@ jobs:
       - name: Use it
         shell: pwsh
         run: bun test/installed.ts "$env:LOCALAPPDATA\Programs\argo-dive\Argo Dive.exe"
+      - name: Hide the code
+        if: inputs.code != ''
+        shell: pwsh
+        run: echo "::add-mask::$((Get-Content $env:GITHUB_EVENT_PATH | ConvertFrom-Json).inputs.code)"
+      - name: Use it with the real AI
+        if: inputs.code != ''
+        shell: pwsh
+        env:
+          DIVE_TEST_CODE: ${{ inputs.code }}
+        run: bun test/live.ts "$env:LOCALAPPDATA\Programs\argo-dive\Argo Dive.exe"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
@@ -37,7 +52,7 @@ jobs:
           path: dist/Argo-Dive-Setup.exe
   release:
     needs: windows
-    if: github.ref_name == github.event.repository.default_branch
+    if: github.event_name == 'push' && github.ref_name == github.event.repository.default_branch
     runs-on: ubuntu-latest
     permissions:
       contents: write

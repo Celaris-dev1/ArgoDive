@@ -19,6 +19,7 @@ import { SETTINGS, SPOTS } from './state.ts';
 import type { Drawing, Settings, Spot } from './state.ts';
 
 const GATEWAY = process.env.DIVE_BASE_URL || 'https://argoai.top/dive/v1';
+const FEEDBACK = 'https://argoai.top/dive#feedback';
 const BAR = { width: 580, height: 420 };
 /** The work goes on once the mouse has been still this long. */
 const STILL_MS = 1_400;
@@ -390,6 +391,7 @@ export async function start() {
       Menu.buildFromTemplate([
         { label: 'Talk to Dive', accelerator: settings.shortcut, click: open },
         { label: 'Settings', click: openSettings },
+        { label: 'Give feedback', click: () => void shell.openExternal(FEEDBACK) },
         { type: 'separator' },
         { label: 'Quit', role: 'quit' },
       ]),
