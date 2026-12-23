@@ -86,6 +86,7 @@ const BROWSER = /\b(edge|chrome|chromium|firefox|brave|opera|vivaldi|safari)\b/i
 /** A browser that is already on the page asked for shows no change, so this is how long one is waited for. */
 const SAME_PAGE_MS = 1_500;
 /** Keys that can take the person's work away, so they never run on a window that has not been looked at. */
+const CLOSE = /^alt\+f4$/i;
 const LOSES = /^(?:(?:ctrl|control|cmd)\+[axwz]|alt\+f4|delete|del|backspace)$/i;
 /** How a browser lists the page itself on Windows, Linux and Mac, once it has something in it. */
 const PAGE = /^(\s*)- (?:\[\d+\] )?(?:document|web ?area|axwebarea)\b.*\n\1\s+- /im;
@@ -183,6 +184,15 @@ export class Screen {
     if (tree.length > MAX_TREE_CHARS) tree = `${tree.slice(0, MAX_TREE_CHARS)}\n(list cut short)`;
     this.last = { windows, window: this.current, tree, ...this.picture(result) };
     this.locate(state);
+    return this.last;
+  }
+
+  /** Only which windows are open: much quicker, and enough to open something. */
+  async glance(signal?: AbortSignal): Promise<Look> {
+    const windows = await this.windows(signal);
+    this.current = windows.find((w) => w.id === this.current?.id) ?? windows[0] ?? null;
+    this.snapshot = '';
+    this.last = { windows, window: this.current, tree: '' };
     return this.last;
   }
 
@@ -317,13 +327,13 @@ export class Screen {
         }
         if (action.do === 'open') {
           await flush();
-          if (!stopped) notes.push(await this.open(action.name, known, signal));
+          if (!stopped) await this.open(action.name, known, signal);
         } else if (action.do === 'window') {
           await flush();
           const from = this.whole ? undefined : this.current?.id;
-          if (!stopped) notes.push(await this.switchTo(action.title, signal));
+          if (!stopped) await this.switchTo(action.title, signal);
           // Already there: the numbers still hold, so the rest can run without another look.
-          if (!stopped && from !== undefined && from === this.current?.id && !notes.at(-1)) {
+          if (!stopped && from !== undefined && from === this.current?.id) {
             there = actions.length === 1;
             continue;
           }
@@ -345,7 +355,7 @@ export class Screen {
       }
       // The numbers belong to the old window, so only typing and harmless keys can go on in the new one.
       const rest = actions.slice(index + 1);
-      if (!stopped && rest.length > 0 && rest.every(needsNoLook)) {
+      if (!stopped && rest.length > 0 && rest.every((each) => needsNoLook(each) || (action.do === 'window' && CLOSE.test(each.do === 'keys' ? each.keys.replace(/\s/g, '') : '')))) {
         const now = await this.look(signal);
         const ready = action.do === 'open' ? await this.drawn(now, LINK.test(link(action.name)), signal) : now;
         if (ready.window && !isTerminal(ready.window.app)) continue;
@@ -361,6 +371,7 @@ export class Screen {
       stopped = true;
     }
 
+    if (actions.every((action) => action.do === 'folder')) return { report: notes.join(' '), look: before, stuck: stopped };
     let look = await this.look(signal);
     const opened = main(look.windows, known);
     // Next to an app that was just opened, a smaller new window is only a pop-up of it.
@@ -519,7 +530,7 @@ export class Screen {
     await this.call('invoke_menu', { pid: this.current.pid, window_id: this.current.id, path }, signal);
   }
 
-  private async switchTo(title: string, signal?: AbortSignal): Promise<string> {
+  private async switchTo(title: string, signal?: AbortSignal): Promise<void> {
     const wanted = title.trim().toLowerCase();
     const windows = await this.windows(signal);
     const found =
@@ -527,9 +538,8 @@ export class Screen {
       windows.find((w) => w.title.toLowerCase().includes(wanted) || w.app.toLowerCase().includes(wanted)) ??
       // Models often repeat the whole row they were shown: "title (app)".
       windows.find((w) => `${w.title || w.app} (${w.app})`.toLowerCase() === wanted);
-    if (!found) return `No open window matches "${title}".`;
+    if (!found) throw new DriverError(`No open window matches "${title}"; it may be closed already.`);
     this.use(found);
-    return '';
   }
 
   private use(window: Window) {
@@ -545,7 +555,7 @@ export class Screen {
     this.whole = true;
   }
 
-  private async open(wanted: string, known: ReadonlySet<number>, signal?: AbortSignal): Promise<string> {
+  private async open(wanted: string, known: ReadonlySet<number>, signal?: AbortSignal): Promise<void> {
     const name = link(wanted);
     const web = LINK.test(name);
     const titles = new Map((this.last?.windows ?? []).map((w) => [w.id, w.title]));
@@ -560,7 +570,7 @@ export class Screen {
     const deadline = Date.now() + OPEN_WAIT_MS;
     while (Date.now() < deadline) {
       if (broke) throw broke;
-      if (launched?.isError) return resultText(launched) || `${name} did not open.`;
+      if (launched?.isError) throw new DriverError(resultText(launched) || `${name} did not open.`);
       const pid = Number(launched?.structuredContent?.pid) || 0;
       const windows = await this.windows(signal);
       // A browser that is already open shows the page in a window we know.
@@ -569,11 +579,11 @@ export class Screen {
       const found = main(windows, known) ?? windows.find((w) => pid > 0 && w.pid === pid) ?? (turned ? browser : undefined);
       if (found) {
         this.use(found);
-        return '';
+        return;
       }
       await sleep(100, signal);
     }
-    return `${name} was started but showed no new window yet.`;
+    throw new DriverError(`${name} was started but showed no new window yet.`);
   }
 }
 
@@ -610,7 +620,7 @@ function main(windows: Window[], known: ReadonlySet<number>): Window | undefined
 }
 
 function same(a: Look, b: Look): boolean {
-  return a.window?.id === b.window?.id && a.tree === b.tree && a.picture?.data === b.picture?.data;
+  return a.windows.length === b.windows.length && a.window?.id === b.window?.id && a.tree === b.tree && a.picture?.data === b.picture?.data;
 }
 
 function findPopup(value: unknown): number | undefined {

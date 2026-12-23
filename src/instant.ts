@@ -10,6 +10,8 @@ export interface Step {
   actions: Action[];
   /** What the person is told when this was the last step. */
   said: string;
+  /** It only worked when no window with this name is left. */
+  gone?: string;
   /** Nothing has to change on the screen for this to have worked. */
   unseen?: true;
 }
@@ -100,6 +102,9 @@ export function instant(request: string, rows: readonly { n: number; label: stri
   return steps;
 }
 
+/** Whether the window that is open now has no part in it. */
+export const elsewhere = (steps: readonly Step[] | null) => steps?.every(({ actions }) => actions.every(({ do: what }) => what === 'open' || what === 'folder')) ?? false;
+
 /** Whether these words are complete as they are, so nobody has to wait to see if more is coming. */
 export const complete = (request: string) => instant(request, [])?.every(({ actions }) => actions.every(({ do: what }) => what === 'keys' || what === 'scroll')) ?? false;
 
@@ -144,6 +149,10 @@ function one(text: string, rows: readonly { n: number; label: string }[]): Step 
 
   const site = /^search (google|youtube|wikipedia|github|amazon) for (.+)$/i.exec(text);
   if (site) return search(site[2] as string, (site[1] as string).toLowerCase());
+
+  const shut = /^(?:close|quit|exit)(?: the| down)? ([\w+#.-]+(?: [\w+#-]+)?)(?: (?:app|program|window))?$/i.exec(text)?.[1];
+  if (shut && !NOT_AN_APP.test(shut) && !/^(?:everything|all|app|program|down)\b/i.test(shut))
+    return { saying: `Closing ${shut}`, actions: [{ do: 'window', title: shut }, { do: 'keys', keys: 'alt+f4' }], said: `${title(shut)} is closed.`, gone: shut };
 
   const name = /^(?:open|start|launch|go to|visit)(?: up)?(?: the)? ([\w+#./:-]+(?: [\w+#-]+)?)(?: (?:app|website))?$/i.exec(text)?.[1];
   if (name) {

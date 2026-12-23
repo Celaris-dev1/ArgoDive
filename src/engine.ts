@@ -1,6 +1,6 @@
 /** The loop: look, decide, act, look again, and check the result before saying it is done. */
 import { MADE } from './folders.ts';
-import { instant } from './instant.ts';
+import { elsewhere, instant } from './instant.ts';
 import { isTerminal, judge, overwrites, replaces } from './safety.ts';
 import type { Answer, Ask, Message, Part, Tool } from './model.ts';
 import type { Action, Look, Rect, Screen } from './screen.ts';
@@ -221,7 +221,7 @@ export interface Head {
 
 /** Starts on what was heard so far. If that turns out to be all of it, `dive` carries on from here. */
 export function headStart(task: string, screen: Screen, ask: Ask, marks: boolean, signal: AbortSignal, past: readonly Turn[] = []): Head {
-  const look = screen.look(signal);
+  const look = elsewhere(instant(task, [])) ? screen.glance(signal) : screen.look(signal);
   const first = look.then((seen) => (instant(task, screen.rows()) ? null : ask([...opening(task, past, screen.own.folders), { role: 'user', content: show(seen, wantsPicture(task, seen)) }], toolbox(marks), signal)));
   // Nobody may be waiting for these.
   look.catch(() => {});
@@ -277,7 +277,8 @@ async function work(
     return added.length > 0;
   };
 
-  let look = await (head?.look.catch(() => screen.look(signal)) ?? screen.look(signal));
+  const first = () => (elsewhere(instant(task, [])) ? screen.glance(signal) : screen.look(signal));
+  let look = await (head?.look.catch(first) ?? first());
   let ahead = head?.first;
   /** Set when words alone may not do for the next turn. */
   let see = false;
@@ -293,7 +294,7 @@ async function work(
     const app = look.window?.app ?? '';
     const unsafe = judge(actions, app, (n) => screen.label(n)).kind !== 'ok' || overwrites(actions, screen.rows(), (n) => screen.row(n), wrote);
     const anywhere = opens || actions.every((action) => action.do === 'folder');
-    if (unsafe || (!anywhere && (isTerminal(app) || !look.window))) break;
+    if (unsafe || (!anywhere && (isTerminal(app) || !look.window)) || isTerminal(step.gone ?? '')) break;
     hooks.event?.({ type: 'step', saying: step.saying, actions, thinkMs: 0 });
     const from = performance.now();
     acted = true;
@@ -306,7 +307,8 @@ async function work(
     const unmoved = result.report === 'Nothing changed on the screen.' && step.unseen;
     const shown = `${look.window?.app} ${look.window?.title}`.toLowerCase();
     // A web page has a title of its own; an app has to be the one that was asked for.
-    const there = !opens || /[/.]/.test(opens) || shown.includes(opens.toLowerCase());
+    const left = step.gone?.toLowerCase();
+    const there = left ? !look.windows.some((each) => `${each.app} ${each.title}`.toLowerCase().includes(left)) : !opens || /[/.]/.test(opens) || shown.includes(opens.toLowerCase());
     if ((result.report === 'Done.' || result.report === MADE || unmoved) && there) {
       log.push(`${step.saying}: ${JSON.stringify(actions)} -> Done.`);
       if (index === (quick?.length ?? 0) - 1) return { ok: true, text: step.said, steps: 0 };
@@ -317,6 +319,8 @@ async function work(
     see = true;
     break;
   }
+  // Only the names of the windows were read so far.
+  if (!acted && elsewhere(quick)) look = await screen.look(signal);
   if (acted) messages.push({ role: 'user', content: `Already done for this:\n${log.join('\n')}\nCarry on from the screen as it is now.` });
   let rejections = 0;
   let stuck = 0;

@@ -59,3 +59,24 @@ test('a window that was put away comes back before anything is done in it', asyn
   expect((await screen.act([{ do: 'type', text: 'hello' }])).report).toBe('Done.');
   expect(state.value).toBe('hello');
 });
+
+test('closing an app by name is done at once, and only counts when its window is gone', async () => {
+  const people = { confirm: async () => true, question: async () => '' };
+  const ask = () => Promise.reject(new Error('The AI was asked.'));
+  const { driver, state } = fakeComputer();
+  state.chat = true;
+  expect(await dive('Close the chat', new Screen(driver), ask, people)).toMatchObject({ ok: true, steps: 0, text: 'Chat is closed.' });
+  expect(state.chat).toBe(false);
+  // Not open: the AI looks at what was meant.
+  expect(dive('Close the chat', new Screen(driver), ask, people)).rejects.toThrow('The AI was asked.');
+  for (const words of ['Close it', 'Close that tab for good', 'Close everything', 'Close the window', 'Close my work']) expect(instant(words, []), words).toBeNull();
+});
+
+test('nothing is typed when the window it was meant for is not there', async () => {
+  const { driver, state } = fakeComputer();
+  const screen = new Screen(driver);
+  await screen.look();
+  const result = await screen.act([{ do: 'window', title: 'Budget' }, { do: 'type', text: 'hello' }]);
+  expect(result.report).toContain('may be closed already');
+  expect([result.stuck, state.value]).toEqual([true, '']);
+});
