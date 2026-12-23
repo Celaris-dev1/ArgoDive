@@ -1,0 +1,46 @@
+/** Uses a real text editor on this computer through the real driver. The moves are fixed, so no model is needed. */
+import { mkdtemp } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { startDriver } from '../src/driver.ts';
+import { ensureDriver } from '../src/install-driver.ts';
+import { Screen } from '../src/screen.ts';
+import type { Look } from '../src/screen.ts';
+
+const home = process.env.DIVE_HOME ?? (await mkdtemp(join(tmpdir(), 'dive-')));
+const editor = process.platform === 'win32' ? 'notepad' : 'mousepad';
+const timed = async <T>(what: string, work: () => Promise<T>): Promise<T> => {
+  const from = performance.now();
+  const value = await work();
+  console.log(`${what}: ${Math.round(performance.now() - from)}ms`);
+  return value;
+};
+const describe = (look: Look) =>
+  `${look.window?.app} "${look.window?.title}", picture ${look.picture ? `${look.picture.width}x${look.picture.height}, ${Math.round(look.picture.data.length / 1365)}KB` : 'none'}\n${look.tree.slice(0, 2500)}`;
+
+const driver = await startDriver(
+  process.env.DIVE_DRIVER ?? (await timed('download', () => ensureDriver(home))),
+  join(home, 'driver-data'),
+);
+let failed = '';
+try {
+  const screen = new Screen(driver);
+  console.log('windows', (await screen.windows()).map((w) => `${w.title} (${w.app})`));
+  await timed('first look', () => screen.look());
+  let { report, look } = await timed('open', () => screen.act([{ do: 'open', name: editor }]));
+  console.log(report, describe(look));
+  const field = /\[(\d+)\] (?:document|edit|text)\b/i.exec(look.tree)?.[1];
+  if (!field) throw new Error('No text area found.');
+  ({ report, look } = await timed('type', () =>
+    screen.act([{ do: 'type', n: Number(field), text: 'Argo Dive was here' }]),
+  ));
+  console.log(report, describe(look));
+  if (!look.picture) failed = 'There was no picture of the window.';
+  if (!look.tree.includes('Argo Dive was here')) failed = 'The typed text did not show up.';
+} catch (error) {
+  failed = error instanceof Error ? error.message : String(error);
+} finally {
+  driver.close();
+}
+console.log(failed ? `FAILED: ${failed}` : 'PASSED');
+process.exit(failed ? 1 : 0);

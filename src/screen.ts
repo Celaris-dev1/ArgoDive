@@ -1,0 +1,333 @@
+/** Looks at one window at a time: its picture plus the numbered list of everything that can be used. */
+import { DriverError, resultText } from './driver.ts';
+import type { Driver, DriverResult } from './driver.ts';
+
+export interface Window {
+  app: string;
+  title: string;
+  pid: number;
+  id: number;
+}
+
+export interface Picture {
+  mimeType: string;
+  data: string;
+  width: number;
+  height: number;
+}
+
+export interface Look {
+  windows: Window[];
+  /** The window being worked in, or null when nothing is open. */
+  window: Window | null;
+  /** Rows such as `[12] button "Save"`; the number is how an action names its target. */
+  tree: string;
+  picture?: Picture;
+}
+
+export type Action =
+  | { do: 'click'; n?: number; x?: number; y?: number; button?: 'left' | 'right'; count?: number }
+  | { do: 'type'; text: string; n?: number }
+  | { do: 'set'; n: number; text: string }
+  | { do: 'keys'; keys: string }
+  | { do: 'scroll'; direction: 'up' | 'down' | 'left' | 'right'; amount?: number; n?: number }
+  | { do: 'open'; name: string }
+  | { do: 'window'; title: string }
+  | { do: 'wait'; ms?: number };
+
+const MAX_ELEMENTS = 400;
+const MAX_TREE_CHARS = 30_000;
+const MAX_PICTURE_SIDE = 1280;
+/** An app that has not redrawn yet gets one more moment before we say nothing changed. */
+const SETTLE_MS = 350;
+const OPEN_WAIT_MS = 8_000;
+
+const sleep = (ms: number, signal?: AbortSignal) =>
+  new Promise<void>((resolve, reject) => {
+    signal?.throwIfAborted();
+    const stop = () => {
+      clearTimeout(timer);
+      reject(signal?.reason);
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', stop);
+      resolve();
+    }, ms);
+    signal?.addEventListener('abort', stop, { once: true });
+  });
+
+export class Screen {
+  private current: Window | null = null;
+  private popup: number | null = null;
+  private snapshot = '';
+  private last: Look | null = null;
+  private ready = false;
+
+  constructor(
+    private readonly driver: Driver,
+    /** Windows Dive must not use, such as the terminal it was started from. */
+    private hidden: ReadonlySet<number> = new Set(),
+  ) {}
+
+  private async call(tool: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<DriverResult> {
+    const result = await this.driver.call(tool, args, signal);
+    if (result.isError) throw new DriverError(resultText(result) || `${tool} failed.`);
+    return result;
+  }
+
+  /** Hides whatever window is in front right now: the terminal, when Dive was started from one. */
+  async hideFront(signal?: AbortSignal): Promise<void> {
+    const front = (await this.windows(signal))[0];
+    if (front) this.hidden = new Set([...this.hidden, front.id]);
+  }
+
+  /** Front window first. */
+  async windows(signal?: AbortSignal): Promise<Window[]> {
+    const result = await this.call('list_windows', {}, signal);
+    const rows = result.structuredContent?.windows;
+    if (!Array.isArray(rows)) return [];
+    return (rows as Record<string, unknown>[])
+      .filter((row) => Number(row.layer ?? 0) === 0 && !this.hidden.has(Number(row.window_id)))
+      .sort(
+        (a, b) =>
+          Number(Boolean(b.is_on_screen)) - Number(Boolean(a.is_on_screen)) ||
+          Number(b.z_index ?? 0) - Number(a.z_index ?? 0),
+      )
+      .map((row) => ({
+        app: String(row.app_name ?? ''),
+        title: String(row.title ?? ''),
+        pid: Number(row.pid),
+        id: Number(row.window_id),
+      }));
+  }
+
+  async look(signal?: AbortSignal): Promise<Look> {
+    if (!this.ready) {
+      // The driver glides its pointer for over half a second per click unless told not to.
+      await this.call('set_agent_cursor_motion', { glide_duration_ms: 1, dwell_after_click_ms: 0 }, signal).catch(
+        (error) => {
+          if (signal?.aborted) throw error;
+        },
+      );
+      this.ready = true;
+    }
+    const windows = await this.windows(signal);
+    this.current = windows.find((w) => w.id === this.current?.id) ?? windows[0] ?? null;
+    if (!this.current) {
+      this.snapshot = '';
+      this.last = { windows, window: null, tree: '' };
+      return this.last;
+    }
+    const target = { pid: this.current.pid, max_elements: MAX_ELEMENTS, max_image_dimension: MAX_PICTURE_SIDE };
+    let result: DriverResult;
+    try {
+      result = await this.call('get_window_state', { ...target, window_id: this.popup ?? this.current.id }, signal);
+    } catch (error) {
+      if (signal?.aborted || this.popup === null) throw error;
+      // The menu closed by itself; look at the window under it.
+      this.popup = null;
+      result = await this.call('get_window_state', { ...target, window_id: this.current.id }, signal);
+    }
+    const state = result.structuredContent ?? {};
+    this.snapshot = typeof state.snapshot_id === 'string' ? state.snapshot_id : '';
+    let tree = typeof state.tree_markdown === 'string' ? state.tree_markdown : resultText(result);
+    if (tree.length > MAX_TREE_CHARS) tree = `${tree.slice(0, MAX_TREE_CHARS)}\n(list cut short)`;
+    const image = result.content?.find((part) => part.type === 'image' && part.data);
+    const width = Number(state.screenshot_width);
+    const height = Number(state.screenshot_height);
+    this.last = {
+      windows,
+      window: this.current,
+      tree,
+      ...(image?.data && width > 0 && height > 0
+        ? { picture: { mimeType: image.mimeType ?? 'image/png', data: image.data, width, height } }
+        : {}),
+    };
+    return this.last;
+  }
+
+  /** The text of row `[n]` in the latest look. */
+  label(n: number | undefined): string {
+    if (n === undefined) return '';
+    const mark = `[${n}] `;
+    const row = this.last?.tree.split('\n').find((line) => line.includes(mark));
+    return row ? row.slice(row.indexOf(mark) + mark.length).trim() : '';
+  }
+
+  /** Runs the actions in order, stops at the first that fails, then looks again. */
+  async act(actions: readonly Action[], signal?: AbortSignal): Promise<{ report: string; look: Look }> {
+    const before = this.last ?? (await this.look(signal));
+    const known = new Set(before.windows.map((w) => w.id));
+    const notes: string[] = [];
+    let steps: { tool: string; args: Record<string, unknown> }[] = [];
+    let stopped = false;
+
+    const flush = async () => {
+      if (steps.length === 0) return;
+      if (!this.current) throw new DriverError('No window is open.');
+      const batch = steps;
+      steps = [];
+      const result = await this.driver.call(
+        'run_steps',
+        {
+          pid: this.current.pid,
+          window_id: this.popup ?? this.current.id,
+          steps: batch,
+          foreground_fallback: true,
+        },
+        signal,
+      );
+      const done = result.structuredContent?.steps;
+      const rows = Array.isArray(done) ? (done as { ok?: boolean; message?: string; popup?: unknown }[]) : [];
+      this.popup = findPopup(result.structuredContent) ?? null;
+      const failed = rows.find((row) => row.ok === false);
+      const ran = rows.filter((row) => row.ok).length;
+      if (failed || result.isError || rows.length === 0) {
+        stopped = true;
+        notes.push(`${ran} of ${batch.length} actions worked, then: ${failed?.message ?? resultText(result)}`);
+      }
+    };
+
+    for (const action of actions) {
+      if (stopped) break;
+      try {
+        if (action.do === 'open') {
+          await flush();
+          if (!stopped) notes.push(await this.open(action.name, known, signal));
+        } else if (action.do === 'window') {
+          await flush();
+          if (!stopped) notes.push(await this.switchTo(action.title, signal));
+        } else if (action.do === 'wait') {
+          await flush();
+          if (!stopped) await sleep(Math.min(Math.max(action.ms ?? 1000, 0), 5000), signal);
+          continue;
+        } else {
+          steps.push(this.step(action));
+          continue;
+        }
+      } catch (error) {
+        if (signal?.aborted || !(error instanceof DriverError)) throw error;
+        notes.push(error.message);
+        stopped = true;
+      }
+      // The numbers belong to the old window, so nothing after a window change can be trusted.
+      if (action !== actions.at(-1)) notes.push('The actions after that were not run; look first.');
+      break;
+    }
+    if (!stopped) await flush();
+
+    let look = await this.look(signal);
+    const opened = look.windows.find((w) => !known.has(w.id));
+    if (opened && opened.id !== this.current?.id) {
+      this.current = opened;
+      this.popup = null;
+      look = await this.look(signal);
+    }
+    if (same(before, look)) {
+      await sleep(SETTLE_MS, signal);
+      look = await this.look(signal);
+      if (same(before, look)) notes.push('Nothing changed on the screen.');
+    }
+    return { report: notes.filter(Boolean).join(' ') || 'Done.', look };
+  }
+
+  private token(n: number): string {
+    if (!this.snapshot || !this.label(n)) throw new DriverError(`There is no [${n}] on the screen now.`);
+    return `${this.snapshot}:${n}`;
+  }
+
+  private step(action: Exclude<Action, { do: 'open' | 'window' | 'wait' }>) {
+    switch (action.do) {
+      case 'click': {
+        const at =
+          action.n !== undefined
+            ? { element_token: this.token(action.n) }
+            : action.x !== undefined && action.y !== undefined
+              ? { x: action.x, y: action.y }
+              : null;
+        if (!at) throw new DriverError('A click needs a number, or both x and y.');
+        return {
+          tool: 'click',
+          args: { ...at, ...(action.button === 'right' ? { button: 'right' } : {}), count: action.count ?? 1 },
+        };
+      }
+      case 'type':
+        return {
+          tool: 'type_text',
+          args: { text: action.text, ...(action.n !== undefined ? { element_token: this.token(action.n) } : {}) },
+        };
+      case 'set':
+        return { tool: 'set_value', args: { element_token: this.token(action.n), value: action.text } };
+      case 'keys': {
+        const keys = action.keys.split('+').map((key) => key.trim().toLowerCase()).filter(Boolean);
+        return keys.length > 1
+          ? { tool: 'hotkey', args: { keys } }
+          : { tool: 'press_key', args: { key: keys[0] ?? action.keys } };
+      }
+      case 'scroll':
+        return {
+          tool: 'scroll',
+          args: {
+            direction: action.direction,
+            amount: action.amount ?? 5,
+            ...(action.n !== undefined ? { element_token: this.token(action.n) } : {}),
+          },
+        };
+    }
+  }
+
+  private async switchTo(title: string, signal?: AbortSignal): Promise<string> {
+    const wanted = title.trim().toLowerCase();
+    const windows = await this.windows(signal);
+    const found =
+      windows.find((w) => w.title.toLowerCase() === wanted) ??
+      windows.find((w) => w.title.toLowerCase().includes(wanted) || w.app.toLowerCase().includes(wanted)) ??
+      // Models often repeat the whole row they were shown: "title (app)".
+      windows.find((w) => `${w.title || w.app} (${w.app})`.toLowerCase() === wanted);
+    if (!found) return `No open window matches "${title}".`;
+    this.current = found;
+    this.popup = null;
+    return '';
+  }
+
+  private async open(name: string, known: ReadonlySet<number>, signal?: AbortSignal): Promise<string> {
+    const link = /^https?:\/\//i.test(name);
+    // The driver can keep waiting after the window is already there, so watch for it ourselves meanwhile.
+    let launched: DriverResult | undefined;
+    let broke: unknown;
+    this.driver.call('launch_app', link ? { urls: [name] } : { name }, signal).then(
+      (result) => (launched = result),
+      (error: unknown) => (broke = error),
+    );
+    const deadline = Date.now() + OPEN_WAIT_MS;
+    while (Date.now() < deadline) {
+      if (broke) throw broke;
+      if (launched?.isError) return resultText(launched) || `${name} did not open.`;
+      const pid = Number(launched?.structuredContent?.pid) || 0;
+      const windows = await this.windows(signal);
+      const found = windows.find((w) => !known.has(w.id)) ?? windows.find((w) => pid > 0 && w.pid === pid);
+      if (found) {
+        this.current = found;
+        this.popup = null;
+        return '';
+      }
+      await sleep(100, signal);
+    }
+    return `${name} was started but showed no new window yet.`;
+  }
+}
+
+function same(a: Look, b: Look): boolean {
+  return a.window?.id === b.window?.id && a.tree === b.tree && a.picture?.data === b.picture?.data;
+}
+
+function findPopup(value: unknown): number | undefined {
+  if (!value || typeof value !== 'object') return undefined;
+  const popup = (value as { popup?: { window_id?: unknown } }).popup;
+  if (popup && typeof popup.window_id === 'number') return popup.window_id;
+  for (const child of Object.values(value)) {
+    const found = findPopup(child);
+    if (found !== undefined) return found;
+  }
+  return undefined;
+}

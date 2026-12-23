@@ -1,0 +1,105 @@
+import { describe, expect, test } from 'bun:test';
+import { dive, toAction } from '../src/engine.ts';
+import type { Ask, Message } from '../src/model.ts';
+import { Screen } from '../src/screen.ts';
+import { fakeComputer } from './fakes.ts';
+
+type Move = [name: string, input: unknown];
+
+function script(...moves: Move[]) {
+  const seen: Message[][] = [];
+  const ask: Ask = async (messages) => {
+    seen.push(messages);
+    const [name, input] = moves.shift() ?? ['give_up', { text: 'out of moves' }];
+    return { text: '', call: { id: `c${seen.length}`, type: 'function', function: { name, arguments: JSON.stringify(input) } } };
+  };
+  return { ask, seen };
+}
+const people = (yes = true) => {
+  const asked: string[] = [];
+  return {
+    asked,
+    confirm: async (about: string) => (asked.push(about), yes),
+    question: async (text: string) => (asked.push(text), 'ok'),
+  };
+};
+const act = (...actions: unknown[]): Move => ['act', { saying: 'working', actions }];
+const yes: Move = ['verdict', { finished: true, missing: '' }];
+
+describe('dive', () => {
+  test('acts, checks the screen and finishes', async () => {
+    const pc = fakeComputer();
+    const model = script(act({ do: 'set', n: 0, text: 'hi' }, { do: 'click', n: 1 }), ['done', { text: 'Saved.' }], yes);
+    const outcome = await dive('write hi and save', new Screen(pc.driver), model.ask, people());
+    expect(outcome).toEqual({ ok: true, text: 'Saved.', steps: 2 });
+    expect(pc.state).toMatchObject({ value: 'hi', saved: true });
+    // The window that opened is the one shown next.
+    expect(JSON.stringify(model.seen[1])).toContain('* Saved');
+  });
+
+  test('keeps only the newest screen in what it sends', async () => {
+    const pc = fakeComputer();
+    const model = script(act({ do: 'set', n: 0, text: 'one' }), act({ do: 'set', n: 0, text: 'two' }), ['give_up', { text: 'x' }]);
+    await dive('write', new Screen(pc.driver), model.ask, people());
+    expect(JSON.stringify(model.seen[2]).split('Open windows').length - 1).toBe(1);
+  });
+
+  test('a failed check sends it back to work, and it never claims success it cannot show', async () => {
+    const no: Move = ['verdict', { finished: false, missing: 'The note is not saved.' }];
+    const done: Move = ['done', { text: 'Saved.' }];
+    const model = script(done, no, done, no, done, no);
+    const outcome = await dive('save', new Screen(fakeComputer().driver), model.ask, people());
+    expect(outcome.ok).toBe(false);
+    expect(outcome.text).toContain('The note is not saved.');
+  });
+
+  test('asks before pressing Send even when the model does not say so', async () => {
+    const pc = fakeComputer();
+    const person = people(false);
+    const model = script(act({ do: 'click', n: 2 }), ['give_up', { text: 'You said no.' }]);
+    await dive('reply', new Screen(pc.driver), model.ask, person);
+    expect(person.asked).toEqual(['Press "Send"']);
+    expect(pc.ran()).toBe(0);
+  });
+
+  test('never types into a password field', async () => {
+    const pc = fakeComputer();
+    const person = people();
+    const model = script(act({ do: 'type', n: 3, text: 'hunter2' }), ['give_up', { text: 'x' }]);
+    await dive('log in', new Screen(pc.driver), model.ask, person);
+    expect(pc.ran()).toBe(0);
+    expect(person.asked[0]).toContain('"Password"');
+  });
+
+  test('says so when nothing changed', async () => {
+    const model = script(act({ do: 'keys', keys: 'escape' }), ['give_up', { text: 'x' }]);
+    await dive('close it', new Screen(fakeComputer().driver), model.ask, people());
+    expect(JSON.stringify(model.seen[1])).toContain('Nothing changed on the screen.');
+  });
+
+  test('refuses a number that is not on the screen', async () => {
+    const pc = fakeComputer();
+    const model = script(act({ do: 'click', n: 99 }), ['give_up', { text: 'x' }]);
+    await dive('click', new Screen(pc.driver), model.ask, people());
+    expect(pc.ran()).toBe(0);
+    expect(JSON.stringify(model.seen[1])).toContain('There is no [99]');
+  });
+
+  test('stops as soon as the person stops it', async () => {
+    const stop = new AbortController();
+    const pc = fakeComputer();
+    const ask: Ask = async () => {
+      stop.abort(new Error('Stopped.'));
+      return { text: '', call: { id: 'c', type: 'function', function: { name: 'act', arguments: JSON.stringify(act({ do: 'click', n: 1 })[1]) } } };
+    };
+    await expect(dive('save', new Screen(pc.driver), ask, people(), stop.signal)).rejects.toThrow('Stopped.');
+    expect(pc.state.saved).toBe(false);
+  });
+});
+
+test('actions missing what they need are refused', () => {
+  expect(toAction({ do: 'click' })).toBeNull();
+  expect(toAction({ do: 'set', text: 'a' })).toBeNull();
+  expect(toAction({ do: 'explode' })).toBeNull();
+  expect(toAction({ do: 'click', x: 4, y: 5, count: 9 })).toEqual({ do: 'click', x: 4, y: 5, count: 3 });
+});
