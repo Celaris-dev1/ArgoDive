@@ -28,6 +28,16 @@ export function judge(actions: readonly Action[], app: string, label: (n: number
   return { kind: 'ok' };
 }
 
+/** Whether this says yes to losing a file: "plan.txt already exists. Do you want to replace it?" */
+export function replaces(actions: readonly Action[], tree: string, label: (n: number | undefined) => string): boolean {
+  if (!/already (?:exists|contains)|replace (?:it|the file)/i.test(tree)) return false;
+  return actions.some(
+    (action) =>
+      (action.do === 'click' && (action.n === undefined || /^&?(?:yes|replace|overwrite|ok)\b/i.test(name(label(action.n))))) ||
+      (action.do === 'keys' && /^(?:enter|return|y|alt\+y|space)$/i.test(action.keys.replace(/\s/g, ''))),
+  );
+}
+
 /** A box this tall holds a document, not one line of a form. */
 const TALL = 80;
 const WIPES = /^(delete|del|backspace|(ctrl|control|cmd)\+[vx])$/i;

@@ -1,5 +1,6 @@
 /** Looks at one window at a time: its picture plus the numbered list of everything that can be used. */
 import { DriverError, resultText } from './driver.ts';
+import { isTerminal } from './safety.ts';
 import type { Driver, DriverResult } from './driver.ts';
 
 export interface Window {
@@ -73,6 +74,13 @@ const OPEN_WAIT_MS = 8_000;
 const DRAW_WAIT_MS = 3_000;
 const PAGE_WAIT_MS = 6_000;
 const LINK = /^https?:\/\//i;
+/** An address said or written without its beginning. */
+const BARE_LINK = /^(?:[\w-]+\.)+(?:com|org|net|edu|gov|io|dev|ai|app|co|me|info|tv|ng|uk|in|ke|gh|za|de|fr|eu|top)(?:\/\S*)?$/i;
+const BROWSER = /\b(edge|chrome|chromium|firefox|brave|opera|vivaldi|safari)\b/i;
+/** A browser that is already on the page asked for shows no change, so this is how long one is waited for. */
+const SAME_PAGE_MS = 1_500;
+/** Keys that can take the person's work away, so they never run on a window that has not been looked at. */
+const LOSES = /^(?:(?:ctrl|control|cmd)\+[axwz]|alt\+f4|delete|del|backspace)$/i;
 /** How a browser lists the page itself on Windows, Linux and Mac, once it has something in it. */
 const PAGE = /^(\s*)- (?:\[\d+\] )?(?:document|web ?area|axwebarea)\b.*\n\1\s+- /im;
 
@@ -106,7 +114,7 @@ export class Screen {
     private readonly driver: Driver,
     /** Windows Dive must not use, such as the terminal it was started from. */
     private hidden: ReadonlySet<number> = new Set(),
-    private readonly own: { pid?: number; lighten?: Lighten; aside?: <T>(look: () => Promise<T>) => Promise<T> } = {},
+    readonly own: { /** Where the person keeps things, for the model. */ folders?: string; pid?: number; lighten?: Lighten; aside?: <T>(look: () => Promise<T>) => Promise<T> } = {},
   ) {}
 
   private async call(tool: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<DriverResult> {
@@ -276,7 +284,7 @@ export class Screen {
       }
     };
 
-    for (const action of actions) {
+    for (const [index, action] of actions.entries()) {
       if (stopped) break;
       try {
         // The engine sends the picture with the next look; nothing happens on the screen.
@@ -314,8 +322,14 @@ export class Screen {
         notes.push(error.message);
         stopped = true;
       }
-      // The numbers belong to the old window, so nothing after a window change can be trusted.
-      if (action !== actions.at(-1)) notes.push('The actions after that were not run; look first.');
+      // The numbers belong to the old window, so only typing and harmless keys can go on in the new one.
+      const rest = actions.slice(index + 1);
+      if (!stopped && rest.length > 0 && rest.every(needsNoLook)) {
+        const now = await this.look(signal);
+        const ready = action.do === 'open' ? await this.drawn(now, LINK.test(link(action.name)), signal) : now;
+        if (ready.window && !isTerminal(ready.window.app)) continue;
+      }
+      if (rest.length > 0) notes.push('The actions after that were not run; look first.');
       break;
     }
     try {
@@ -336,7 +350,7 @@ export class Screen {
       this.popup = null;
       look = await this.look(signal);
     }
-    const page = !stopped && actions.some((action) => action.do === 'open' && LINK.test(action.name));
+    const page = !stopped && actions.some((action) => action.do === 'open' && LINK.test(link(action.name)));
     if (look.window && (page || !known.has(look.window.id))) look = await this.drawn(look, page, signal);
     if (actions.every((action) => action.do === 'see')) return { report: 'Here is the picture.', look, stuck: false };
     if (there) return { report: 'That window is already the one in use.', look, stuck: false };
@@ -505,12 +519,15 @@ export class Screen {
     this.whole = true;
   }
 
-  private async open(name: string, known: ReadonlySet<number>, signal?: AbortSignal): Promise<string> {
-    const link = LINK.test(name);
+  private async open(wanted: string, known: ReadonlySet<number>, signal?: AbortSignal): Promise<string> {
+    const name = link(wanted);
+    const web = LINK.test(name);
+    const titles = new Map((this.last?.windows ?? []).map((w) => [w.id, w.title]));
+    const from = Date.now();
     // The driver can keep waiting after the window is already there, so watch for it ourselves meanwhile.
     let launched: DriverResult | undefined;
     let broke: unknown;
-    this.driver.call('launch_app', link ? { urls: [name] } : { name }, signal).then(
+    this.driver.call('launch_app', web ? { urls: [name] } : { name }, signal).then(
       (result) => (launched = result),
       (error: unknown) => (broke = error),
     );
@@ -520,7 +537,10 @@ export class Screen {
       if (launched?.isError) return resultText(launched) || `${name} did not open.`;
       const pid = Number(launched?.structuredContent?.pid) || 0;
       const windows = await this.windows(signal);
-      const found = main(windows, known) ?? windows.find((w) => pid > 0 && w.pid === pid);
+      // A browser that is already open shows the page in a window we know.
+      const browser = web ? windows.find((w) => BROWSER.test(`${w.app} ${w.title}`)) : undefined;
+      const turned = browser && (titles.get(browser.id) !== browser.title || (launched !== undefined && Date.now() - from > SAME_PAGE_MS));
+      const found = main(windows, known) ?? windows.find((w) => pid > 0 && w.pid === pid) ?? (turned ? browser : undefined);
       if (found) {
         this.use(found);
         return '';
@@ -531,6 +551,14 @@ export class Screen {
   }
 }
 
+
+const link = (name: string) => (BARE_LINK.test(name) ? `https://${name}` : name);
+
+/** Whether an action is as right in a window that has just come up as in the one before. */
+function needsNoLook(action: Action): boolean {
+  if (action.do === 'keys') return !LOSES.test(action.keys.replace(/\s/g, ''));
+  return (action.do === 'type' && action.n === undefined) || action.do === 'wait' || action.do === 'see';
+}
 
 /** Some apps show their picture but do not say what is in it. */
 const NO_NUMBERS = 'This window gives no numbers. Point with x and y from the picture, or press keys.';

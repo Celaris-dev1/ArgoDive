@@ -62,6 +62,19 @@ export async function ensure(wanted: Download, file: string, progress?: (part: n
   }
 }
 
+/** A single file that needs no unpacking. */
+export async function ensureFile(wanted: Download, file: string): Promise<void> {
+  if (await stat(file).then(Boolean, () => false)) return;
+  await mkdir(dirname(file), { recursive: true });
+  const part = `${file}.${process.pid}`;
+  try {
+    await download(wanted, part);
+    await rename(part, file);
+  } finally {
+    await rm(part, { force: true });
+  }
+}
+
 const TRIES = 6;
 
 /** Straight to disk, because a voice model can be half a gigabyte. A dropped connection carries on where it stopped. */

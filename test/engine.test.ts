@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
-import { dive, toAction } from '../src/engine.ts';
+import { dive, headStart, toAction } from '../src/engine.ts';
 import type { Ask, Message } from '../src/model.ts';
+import { replaces } from '../src/safety.ts';
 import { Screen } from '../src/screen.ts';
 import { fakeComputer } from './fakes.ts';
 
@@ -144,6 +145,45 @@ describe('dive', () => {
     const blind = script(act({ do: 'click', x: 5, y: 5 }), ['give_up', { text: 'x' }]);
     await dive('write hi', new Screen(fakeComputer({ rich: true }).driver), blind.ask, people());
     expect(JSON.stringify(blind.seen[1])).toContain('x and y need a picture');
+  });
+
+  test('a head start is used when it was for these words, and thrown away otherwise', async () => {
+    const begin = async (heard: string, said: string) => {
+      const pc = fakeComputer();
+      const model = script(act({ do: 'set', n: 0, text: 'hi' }), ['done', { text: 'Written.' }], yes);
+      const screen = new Screen(pc.driver);
+      const head = headStart(heard, screen, model.ask, false, new AbortController().signal);
+      await head.first;
+      const looks = pc.state.looks;
+      const outcome = await dive(said, screen, model.ask, people(), undefined, [], head);
+      // The second question is either the next step or the first one again.
+      return { outcome, asked: model.seen.length, looks, again: !JSON.stringify(model.seen[1]).includes('"tool"') };
+    };
+    expect(await begin('write hi', 'write hi')).toMatchObject({ outcome: { ok: true, text: 'Written.' }, asked: 3, looks: 1, again: false });
+    expect(await begin('write', 'write hi')).toMatchObject({ again: true });
+  });
+
+  test('typing goes on in a window that was switched to, but anything risky waits for a look', async () => {
+    const run = async (...then: unknown[]) => {
+      const pc = fakeComputer();
+      pc.state.front = 9;
+      const model = script(act({ do: 'window', title: 'Note' }, ...then), ['give_up', { text: 'x' }]);
+      await dive('write hi in the note', new Screen(pc.driver), model.ask, people());
+      return { value: pc.state.value, told: JSON.stringify(model.seen[1]) };
+    };
+    expect(await run({ do: 'type', text: 'hi' })).toMatchObject({ value: 'hi' });
+    const wipe = await run({ do: 'keys', keys: 'ctrl+a' }, { do: 'type', text: 'hi' });
+    expect(wipe.value).toBe('');
+    expect(wipe.told).toContain('look first');
+  });
+
+  test('says yes to replacing a file only when the person does', () => {
+    const label = () => 'Button "Yes"';
+    const box = 'plan.txt already exists.\nDo you want to replace it?\n- [2] Button "Yes"';
+    expect(replaces([{ do: 'click', n: 2 }], box, label)).toBe(true);
+    expect(replaces([{ do: 'keys', keys: 'enter' }], box, label)).toBe(true);
+    expect(replaces([{ do: 'click', n: 2 }], box, () => 'Button "No"')).toBe(false);
+    expect(replaces([{ do: 'click', n: 2 }], '- [2] Button "Yes"', label)).toBe(false);
   });
 
   test('keeps only the newest screen in what it sends', async () => {

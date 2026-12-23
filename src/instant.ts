@@ -98,6 +98,9 @@ export function instant(request: string, rows: readonly { n: number; label: stri
   return steps;
 }
 
+/** Whether these words are complete as they are, so nobody has to wait to see if more is coming. */
+export const complete = (request: string) => instant(request, [])?.every(({ actions }) => actions.every(({ do: what }) => what === 'keys' || what === 'scroll')) ?? false;
+
 const clean = (words: string) => words.trim().replace(PLEASE, '').replace(/[\s.!?…]+$/, '').replace(THANKS, '').trim();
 
 function one(text: string, rows: readonly { n: number; label: string }[]): Step | null {
@@ -137,10 +140,13 @@ function one(text: string, rows: readonly { n: number; label: string }[]): Step 
   // Without a place, "search for" may mean the page that is open.
   if (wanted && (wanted[2] || /^google |^search (?:the web|online|the internet)/i.test(text))) return search(wanted[1] as string, wanted[2]?.toLowerCase() ?? 'google');
 
+  const site = /^search (google|youtube|wikipedia|github|amazon) for (.+)$/i.exec(text);
+  if (site) return search(site[2] as string, (site[1] as string).toLowerCase());
+
   const name = /^(?:open|start|launch|go to|visit)(?: up)?(?: the)? ([\w+#./:-]+(?: [\w+#-]+)?)(?: (?:app|website))?$/i.exec(text)?.[1];
   if (name) {
-    const site = SITES[name.toLowerCase()] ?? (LINK.test(name) ? name : undefined);
-    if (site) return { saying: `Opening ${name}`, actions: [{ do: 'open', name: site }], said: `${title(name)} is open.` };
+    const page = SITES[name.toLowerCase()] ?? (LINK.test(name) ? name : undefined);
+    if (page) return { saying: `Opening ${name}`, actions: [{ do: 'open', name: page }], said: `${title(name)} is open.` };
     if (/^(?:go to|visit)/i.test(text) || NOT_AN_APP.test(name)) return null;
     return { saying: `Opening ${name}`, actions: [{ do: 'open', name }], said: `${title(name)} is open.` };
   }

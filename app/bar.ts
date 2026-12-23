@@ -70,6 +70,11 @@ export function mountBar(host: HTMLElement, { bridge, mic: openMic = startMic }:
   let wantsMic = false;
   let holding = false;
 
+  // Silence ends a tapped request; a held key ends it by letting go.
+  bridge.onOver(() => {
+    if (settings.autoSend && state.mic && state.words && !holding) bridge.submit('', true);
+  });
+
   async function setMic(on: boolean) {
     wantsMic = on;
     if (!on) {
@@ -83,10 +88,6 @@ export function mountBar(host: HTMLElement, { bridge, mic: openMic = startMic }:
       const opened = await openMic(
         (samples) => bridge.sound(samples),
         (level) => eyes.voice(level),
-        () => {
-          // Silence ends a tapped request; a held key ends it by letting go.
-          if (settings.autoSend && state.mic && state.words && !holding) bridge.submit('', true);
-        },
         settings.microphone,
       );
       if (wantsMic && !mic) mic = opened;

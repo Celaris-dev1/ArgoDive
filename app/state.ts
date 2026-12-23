@@ -60,6 +60,8 @@ export interface BarBridge {
   onLook(listener: (x: number, y: number) => void): void;
   onSettings(listener: (settings: Settings) => void): void;
   onSpot(listener: (spot: Spot) => void): void;
+  /** The person has finished talking. */
+  onOver(listener: () => void): void;
   open(): void;
   /** Words typed or, when `text` is empty, everything heard so far. `quiet` when a pause ended it. */
   submit(text: string, quiet?: boolean): void;
@@ -107,6 +109,8 @@ export interface WelcomeBridge {
   /** False when the larger voice could not be downloaded. */
   voice(voice: Voice): Promise<boolean>;
   onWords(listener: (words: string) => void): void;
+  /** The person has finished talking. */
+  onOver(listener: () => void): void;
   onLoading(listener: (part: number | undefined) => void): void;
   /** The person pressed the shortcut. */
   onCalled(listener: () => void): void;

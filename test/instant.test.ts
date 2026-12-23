@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { instant } from '../src/instant.ts';
+import { complete, instant } from '../src/instant.ts';
 
 const rows = [
   { n: 1, label: 'Button "Save" [id=1]' },
@@ -22,6 +22,7 @@ test('clear requests are understood at once', () => {
   expect(does('Open the calculator')).toEqual([{ do: 'open', name: 'calculator' }]);
   expect(does('open youtube')).toEqual([{ do: 'open', name: 'https://www.youtube.com' }]);
   expect(does('Open YouTube and search for jollof rice')).toEqual([{ do: 'open', name: 'https://www.youtube.com/results?search_query=jollof%20rice' }]);
+  expect(does('Search Wikipedia for Lagos')).toEqual([{ do: 'open', name: 'https://www.wikipedia.org/search-redirect.php?search=Lagos' }]);
   expect(does('search for lagos weather on google')).toEqual([{ do: 'open', name: 'https://www.google.com/search?q=lagos%20weather' }]);
   expect(does('Open Notepad and type hello world')).toEqual([{ do: 'open', name: 'Notepad' }, { do: 'type', text: 'hello world' }]);
 });
@@ -48,4 +49,12 @@ test('anything unclear is left to the AI', () => {
     '',
   ])
     expect([words, instant(words, rows)]).toEqual([words, null]);
+});
+
+test('only requests that can not go on need no wait for more words', () => {
+  expect(complete('Scroll down')).toBe(true);
+  expect(complete('Copy that.')).toBe(true);
+  expect(complete('Open YouTube')).toBe(false);
+  expect(complete('Type hello')).toBe(false);
+  expect(complete('Work out 18 times 24')).toBe(false);
 });

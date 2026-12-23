@@ -155,18 +155,14 @@ export async function mountWelcome(host: HTMLElement, bridge: WelcomeBridge, mac
     say('.status', 'Listening');
     choices();
     primary('Done talking', () => void finish(false));
-    let spoke = false;
-    words = (text) => {
-      spoke ||= text !== '';
-      say('.heard', text);
-    };
+    words = (text) => say('.heard', text);
     void bridge.talk().then((ready) => {
       if (ready || step !== HEAR || !mic) return;
       quiet();
       stuck('Voice could not be downloaded. Check your internet.');
     });
     try {
-      const opened = await openMic(bridge.sound, eyes.voice, () => spoke && void finish(true), settings.microphone);
+      const opened = await openMic(bridge.sound, eyes.voice, settings.microphone);
       if (step !== HEAR) return opened.stop();
       mic = opened;
       eyes.mood('listening');
@@ -183,6 +179,7 @@ export async function mountWelcome(host: HTMLElement, bridge: WelcomeBridge, mac
   }
   let words: (text: string) => void = () => {};
   bridge.onWords((text) => words(text));
+  bridge.onOver(() => void finish(true));
 
   async function finish(paused: boolean) {
     if (!mic) return;

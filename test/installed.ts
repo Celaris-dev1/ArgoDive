@@ -28,6 +28,7 @@ function move({ tools, messages }: Body): [string, unknown] {
   turn += 1;
   if (turn === 1) return ['act', { saying: 'Opening a text editor', actions: [{ do: 'open', name: windows ? 'notepad' : 'mousepad' }] }];
   const field = /\[(\d+)\] (?:document|edit|text)\b/i.exec(screen)?.[1];
+  if (turn === 2 && !field) console.log(`No field to type in: ${screen.slice(0, 3000)}`);
   if (turn === 2) return ['act', { saying: 'Writing a line', actions: [{ do: 'type', n: Number(field ?? 0), text: 'Argo Dive was here' }] }];
   written = screen.includes('Argo Dive was here') || /\* \*/.test(screen);
   return ['done', { text: 'Your line is in the editor.' }];

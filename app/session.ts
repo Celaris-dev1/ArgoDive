@@ -123,6 +123,12 @@ export class Session {
     void this.start(text);
   }
 
+  /** What a head start may lean on; null while something else is going on. */
+  ahead(): readonly Turn[] | null {
+    if (this.running || this.agree || this.answer || this.state.mode !== 'ready' || !this.state.mic) return null;
+    return Date.now() - this.spokeAt > FORGET_MS ? [] : this.past;
+  }
+
   confirm(yes: boolean) {
     const agree = this.agree;
     this.agree = null;
@@ -191,6 +197,7 @@ export class Session {
               if (event.saying) did.push(event.saying);
               if (event.saying) this.set({ mode: 'working', text: event.saying });
             }
+            if (event.type === 'checking') this.set({ mode: 'working', text: event.said });
             if (event.type === 'checked' && !event.finished) this.set({ mode: 'working', text: 'Checking again' });
           },
         },

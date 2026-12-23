@@ -77,7 +77,7 @@ export async function mountSettings(host: HTMLElement, bridge: SettingsBridge, m
     mic?.stop();
     mic = null;
     try {
-      mic = await openMic(() => {}, eyes.voice, () => {}, choose.value);
+      mic = await openMic(() => {}, eyes.voice, choose.value);
       eyes.mood('listening');
     } catch {
       eyes.mood('failed');

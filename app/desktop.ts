@@ -6,8 +6,10 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { startDriver } from '../src/driver.ts';
 import type { Driver } from '../src/driver.ts';
-import { dive } from '../src/engine.ts';
+import { dive, headStart } from '../src/engine.ts';
+import type { Head } from '../src/engine.ts';
 import { ensureDriver } from '../src/install.ts';
+import { complete } from '../src/instant.ts';
 import { connect } from '../src/model.ts';
 import { Screen } from '../src/screen.ts';
 import type { Action, Picture, Rect } from '../src/screen.ts';
@@ -26,6 +28,8 @@ const BAR = { width: 580, height: 420 };
 const STILL_MS = 1_400;
 /** An answer usually takes a second or two; after this long the connection is taken for lost. */
 const LOST_MS = 9_000;
+/** A screen looked at longer ago than this may have changed. */
+const STALE_MS = 4_000;
 /** How long the robot takes to slide off the edge. */
 const LEAVE_MS = 450;
 const MIC_PAGE: Partial<Record<NodeJS.Platform, string>> = {
@@ -186,6 +190,18 @@ export async function start() {
     if (on) globalShortcut.register('Escape', () => session.escape());
   }
 
+  const view = (driver: Driver) => new Screen(driver, undefined, { pid: process.pid, aside, lighten, folders });
+  const model = () =>
+    connect(
+      // The gateway picks the quickest AI itself; asking again is only for a connection that got lost.
+      { baseUrl: GATEWAY, apiKey: key, models: process.env.DIVE_MODEL?.split(',') ?? ['argo-dive', 'argo-dive'] },
+      process.env.DIVE_MODEL ? undefined : LOST_MS,
+    );
+  /** Without the person's name in it: Windows fills that in itself. */
+  const at = (name: 'desktop' | 'documents' | 'downloads') => app.getPath(name).replace(app.getPath('home'), process.platform === 'win32' ? '%USERPROFILE%' : '~');
+  const folders = `The person's folders: Desktop is ${at('desktop')}, Documents is ${at('documents')}, Downloads is ${at('downloads')}. When saving or opening a file, put the whole path in the file name box, and press enter.`;
+  /** What was begun while the person was still finishing the sentence. */
+  let head: (Head & { stop: AbortController; at: number }) | null = null;
   let current: Screen | null = null;
   let leaving: ReturnType<typeof setTimeout> | undefined;
   const session: Session = new Session(
@@ -193,7 +209,11 @@ export async function start() {
       // Keys typed for the person must reach their app, not this bar.
       bar.blur();
       draw({ type: 'clear' });
-      const screen = new Screen(await control(), undefined, { pid: process.pid, aside, lighten });
+      const begun = head?.task === task && Date.now() - head.at < STALE_MS ? head : undefined;
+      if (!begun) head?.stop.abort();
+      head = null;
+      signal.addEventListener('abort', () => begun?.stop.abort(), { once: true });
+      const screen = begun?.screen ?? view(await control());
       current = screen;
       const mouse = yieldMouse(signal);
       stopKey(true);
@@ -201,12 +221,7 @@ export async function start() {
         return await dive(
           task,
           screen,
-          connect({
-            baseUrl: GATEWAY,
-            apiKey: key,
-            // The gateway picks the quickest AI itself; asking again is only for a connection that got lost.
-            models: process.env.DIVE_MODEL?.split(',') ?? ['argo-dive', 'argo-dive'],
-          }, process.env.DIVE_MODEL ? undefined : LOST_MS),
+          model(),
           {
             ...hooks,
             mark(marks) {
@@ -235,6 +250,7 @@ export async function start() {
           },
           signal,
           past,
+          begun,
         );
       } finally {
         mouse.stop();
@@ -255,6 +271,20 @@ export async function start() {
     },
   );
 
+  /** A short pause is enough to begin looking and thinking; only a longer one ends the request. */
+  function paused(words: string, over: boolean) {
+    if (guide) return over && guide.webContents.send('over');
+    const past = session.ahead();
+    if (over || (past && complete(words))) return bar.webContents.send('over');
+    if (!past || !settings.autoSend || head?.task === words) return;
+    void control().then((driver) => {
+      if (!session.ahead()) return;
+      const stop = new AbortController();
+      head?.stop.abort();
+      head = { ...headStart(words, view(driver), model(), true, stop.signal, past), stop, at: Date.now() };
+    }).catch(() => {});
+  }
+
   let ears: Promise<UtilityProcess> | null = null;
   let final: ((words: string) => void) | null = null;
   function listen(): Promise<UtilityProcess> {
@@ -265,10 +295,11 @@ export async function start() {
     ears ??= ensureSpeech(home, loading, settings.voice)
       .then((files) => {
         const child = utilityProcess.fork(join(here, 'ears.js'), [], { serviceName: 'Argo Dive voice' });
-        child.on('message', ({ words, final: last }: FromEars) => {
-          if (last) final?.(words);
-          else if (guide) guide.webContents.send('words', words);
-          else session.heard(words);
+        child.on('message', (heard: FromEars) => {
+          if (heard.type === 'pause') return paused(heard.words, heard.over);
+          if (heard.final) final?.(heard.words);
+          else if (guide) guide.webContents.send('words', heard.words);
+          else session.heard(heard.words);
         });
         child.on('exit', () => {
           ears = null;
