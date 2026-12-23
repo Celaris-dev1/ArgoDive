@@ -18,7 +18,7 @@ const child = spawn(program, ['--remote-debugging-port=9333', ...(process.platfo
   env: { ...env, DIVE_HOME: home, DIVE_DEBUG: '1' },
   stdio: 'inherit',
 });
-const jobs = (process.env.DIVE_TEST_JOBS ?? 'Open Notepad and write a two sentence thank-you note to Ada|Show me how to change the font in Notepad').split('|');
+const jobs = (process.env.DIVE_TEST_JOBS ?? 'Open Notepad and write a two sentence thank-you note to Ada|Show me how to change the font in Notepad|Open example.com in the browser and tell me the heading on the page|Work out 45 times 12 in the calculator').split('|');
 let failed = 0;
 const bar = await openBar();
 await bar.mode('invite');
