@@ -4,7 +4,7 @@ Say what you want done and watch it happen on your own computer.
 
 **Beta, by invitation.** [Download for Windows](https://github.com/Celaris-dev1/ArgoDive/releases) and paste your invite code. Mac and Linux come later.
 
-Your voice is turned into words on your own computer. While Dive works, pictures of your screen go to its AI. Dive asks before it sends, pays, deletes or installs, and never types passwords. Moving your mouse pauses it; Esc stops it.
+Your voice is turned into words on your own computer. While Dive works, pictures of your screen go to its AI. Dive asks before it sends, pays, deletes or installs, and never types passwords. Moving your mouse pauses it; Esc stops it. New versions install themselves while you are away.
 
 ## Try it from source
 

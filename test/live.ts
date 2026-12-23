@@ -26,7 +26,7 @@ const titles = () => shell('(Get-Process | Where-Object MainWindowTitle).MainWin
 /** Everything that is written in open Notepad windows, read from the windows themselves. */
 const notepad = () =>
   shell(
-    `Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes; $r=[Windows.Automation.AutomationElement]::RootElement; Get-Process notepad -ErrorAction SilentlyContinue | ForEach-Object { $p=$_.Id; $r.FindAll('Children',(New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::ProcessIdProperty,$p))) | ForEach-Object { $_.FindAll('Descendants',[Windows.Automation.Condition]::TrueCondition) } | ForEach-Object { $t=$null; if ($_.TryGetCurrentPattern([Windows.Automation.TextPattern]::Pattern,[ref]$t)) { $t.DocumentRange.GetText(2000) } elseif ($_.TryGetCurrentPattern([Windows.Automation.ValuePattern]::Pattern,[ref]$t)) { $t.Current.Value } } }`,
+    `Add-Type -AssemblyName UIAutomationClient,UIAutomationTypes; $r=[Windows.Automation.AutomationElement]::RootElement; Get-Process notepad -ErrorAction SilentlyContinue | ForEach-Object { $p=$_.Id; $r.FindAll('Children',(New-Object Windows.Automation.PropertyCondition([Windows.Automation.AutomationElement]::ProcessIdProperty,$p))) | ForEach-Object { $_.FindAll('Descendants',[Windows.Automation.Condition]::TrueCondition) } | ForEach-Object { $t=$null; if ($_.TryGetCurrentPattern([Windows.Automation.TextPattern]::Pattern,[ref]$t)) { $t.DocumentRange.GetText(2000) } elseif ($_.TryGetCurrentPattern([Windows.Automation.ValuePattern]::Pattern,[ref]$t)) { $t.Current.Value } } } *>&1`,
   );
 const theme = () => shell('(Get-ItemProperty HKCU:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Themes\\Personalize -ErrorAction SilentlyContinue).AppsUseLightTheme');
 
@@ -51,7 +51,11 @@ const EXAM: Job[] = [
   ['How much free space is left on drive C?', /\d.*(gb|gigabyte)/i],
   ['Turn on dark mode for apps in Windows settings', async () => (await theme()) === '0'],
   ['Open Paint', async () => /paint/i.test(await titles())],
-  ['Go to example.com, then write its heading in a new Notepad document', async () => /example domain/i.test(await notepad())],
+  ['Go to example.com, then write its heading in a new Notepad document', async () => {
+    const written = await notepad();
+    console.log(`In Notepad: ${written.slice(0, 300)}`);
+    return /example domain/i.test(written);
+  }],
   ['Press control and N'],
 ];
 const jobs: Job[] = process.env.DIVE_TEST_JOBS ? process.env.DIVE_TEST_JOBS.split('|').map((ask) => [ask]) : EXAM;

@@ -1,6 +1,6 @@
 {
   "name": "argo-dive",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "private": true,
   "description": "Say what you want done and watch it happen on your own computer.",
   "type": "module",

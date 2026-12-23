@@ -71,6 +71,7 @@ const SYSTEM = `You use the person's computer for them. Each turn you get a list
 - Numbers change after every act, so always use the newest list.
 - After typing in a search or address box, press enter instead of clicking a button. To search the web or a well-known site, open its search address, such as https://www.youtube.com/results?search_query=words.
 - Open pages of Windows settings directly, such as ms-settings:colors. In a drop-down list, press the first letters of the choice and then enter.
+- Do what was asked and nothing more. A new document stays unsaved unless they want it saved.
 - To make a new folder, use folder with its whole path instead of clicking.
 - For the menu bar, use menu with the whole path instead of clicking menus open.
 - To fill a field, use set with its number, or click it and then type.
