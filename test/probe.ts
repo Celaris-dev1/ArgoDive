@@ -1,0 +1,18 @@
+import { tmpdir } from 'node:os'; import { join } from 'node:path'; import { resultText, startDriver } from '../src/driver.ts'; import { ensureDriver } from '../src/install-driver.ts';
+const home = join(tmpdir(), 'dive-p'); const d = await startDriver(await ensureDriver(home), join(home, 'data'));
+const c = async (t: string, a: Record<string, unknown> = {}, n = 500) => { const s = performance.now(); const r = await d.call(t, a).catch((e: Error) => ({ isError: true, content: [{ type: 'text', text: e.message }] }) as never); console.log('PROBE', t, JSON.stringify(a).slice(0, 160), Math.round(performance.now() - s) + 'ms', r.isError ? 'ERR' : 'ok', (resultText(r) || JSON.stringify(r.structuredContent ?? {})).slice(0, n).replace(/\n/g, ' ⏎ ')); return r; };
+await c('set_agent_cursor_motion', { glide_duration_ms: 1, dwell_after_click_ms: 0 });
+await c('launch_app', { name: 'notepad' }); await Bun.sleep(1200);
+const w = ((await c('list_windows', {}, 60)).structuredContent!.windows as any[]).find((x) => /notepad/i.test(x.app_name)); const W = { pid: w.pid, window_id: w.window_id };
+await c('type_text', { ...W, text: 'hello', delivery_mode: 'foreground' });
+for (const p of [['Edit', 'Select All\tCtrl+A'], ['Edit', 'Select All Ctrl+A'], ['Edit', 'Time/Date\tF5'], ['Format', 'Word Wrap'], ['Edit', 'Nope']]) await c('invoke_menu', { ...W, path: p });
+const st = async () => (await c('get_window_state', { ...W, include_screenshot: false }, 40)).structuredContent as any;
+let s = await st(); const n = /\[(\d+)\] MenuItem "Edit"/.exec(s.tree_markdown)![1];
+const click = await c('click', { ...W, element_token: `${s.snapshot_id}:${n}` }); console.log('PROBE structured', JSON.stringify(click.structuredContent).slice(0, 700)); await Bun.sleep(300);
+const l = await c('list_windows', {}, 40); console.log('PROBE windows', JSON.stringify((l.structuredContent!.windows as any[]).map((x) => [x.app_name, x.title, x.window_id, x.pid])));
+s = await st(); console.log('PROBE tree', s.tree_markdown.slice(-1500).replace(/\n/g, ' ⏎ '));
+const desk = await c('get_desktop_state', {}, 1500); console.log('PROBE desk', desk.content?.map((x) => x.type + (x.data?.length ?? x.text?.length)), JSON.stringify(desk.structuredContent).slice(0, 700));
+const pic = desk.content?.find((x) => x.type === 'image'); if (pic) await Bun.write('desk.png', Buffer.from(pic.data!, 'base64'));
+await c('press_key', { ...W, key: 'escape', delivery_mode: 'foreground' });
+s = await st(); await c('click', { ...W, element_token: `${s.snapshot_id}:${n}`, delivery_mode: 'foreground' }); await Bun.sleep(300); const s2 = await st(); console.log('PROBE fg tree has Select', /Select All/.test(s2.tree_markdown));
+d.close(); process.exit(0);
