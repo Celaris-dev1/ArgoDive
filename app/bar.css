@@ -73,7 +73,8 @@
     height 0.42s var(--settle),
     padding 0.42s var(--settle),
     border-radius 0.42s var(--settle),
-    transform 0.32s var(--settle);
+    transform 0.32s var(--settle),
+    opacity 0.32s ease;
 }
 .visor {
   position: relative;
@@ -236,6 +237,14 @@
 }
 [data-spot^='top'][data-mode='rest'] .head:hover {
   transform: translateY(-12px);
+}
+.bar.away .head,
+.bar.away .head:hover {
+  transform: translateY(140%);
+  opacity: 0;
+}
+.bar.away[data-spot^='top'] .head {
+  transform: translateY(-140%);
 }
 [data-mode='rest'] .visor {
   width: 50px;

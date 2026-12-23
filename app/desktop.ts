@@ -23,6 +23,8 @@ const FEEDBACK = 'https://argoai.top/dive#feedback';
 const BAR = { width: 580, height: 420 };
 /** The work goes on once the mouse has been still this long. */
 const STILL_MS = 1_400;
+/** How long the robot takes to slide off the edge. */
+const LEAVE_MS = 450;
 const MIC_PAGE: Partial<Record<NodeJS.Platform, string>> = {
   win32: 'ms-settings:privacy-microphone',
   darwin: 'x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone',
@@ -170,6 +172,7 @@ export async function start() {
   }
 
   let current: Screen | null = null;
+  let leaving: ReturnType<typeof setTimeout> | undefined;
   const session: Session = new Session(
     async (task, hooks, signal) => {
       // Keys typed for the person must reach their app, not this bar.
@@ -220,6 +223,8 @@ export async function start() {
     (state) => {
       if (state.mode === 'rest') draw({ type: 'clear' });
       bar.webContents.send('state', state);
+      clearTimeout(leaving);
+      if (state.away) leaving = setTimeout(() => bar.hide(), LEAVE_MS);
     },
     (action) => {
       if (current) point(current, action, true);
@@ -411,6 +416,7 @@ export async function start() {
   put(settings.spot);
   if (!key) session.invite();
   else if (!settings.met) session.hello();
+  else session.close();
   app.on('second-instance', open);
   app.on('will-quit', () => {
     globalShortcut.unregisterAll();

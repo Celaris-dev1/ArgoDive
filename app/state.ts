@@ -22,6 +22,8 @@ export interface BarState {
   deaf?: 'blocked' | 'missing';
   /** The person is using the mouse, so the work waits. */
   held?: boolean;
+  /** Unused for a while, so the robot has left the screen until it is called. */
+  away?: boolean;
 }
 
 export const REST: BarState = { mode: 'rest', text: '', mic: false, input: false, words: '' };

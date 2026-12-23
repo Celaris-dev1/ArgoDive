@@ -147,6 +147,7 @@ export function mountBar(host: HTMLElement, { bridge, mic: openMic = startMic, m
       bar.dataset.mode = next.mode;
       bar.classList.toggle('listening', next.mic);
       bar.classList.toggle('open', next.input);
+      bar.classList.toggle('away', next.away === true);
       bar.classList.toggle('loading', next.loading !== undefined && next.input && next.mode !== 'invite');
       bar.classList.toggle('deafened', Boolean(next.deaf) && next.input);
       bar.classList.toggle('blocked', next.deaf === 'blocked');

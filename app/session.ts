@@ -12,6 +12,8 @@ const NO = /^\W*(no|nope|nah|don'?t|do not|not now|wait)\b/i;
 /** News this short is read at a glance and may leave by itself; anything longer waits for the person. */
 const GLANCE = 60;
 const GLANCE_MS = 5_000;
+/** Unused this long, Dive stops listening and gets out of the way. */
+export const IDLE_MS = 60_000;
 
 export class Session {
   private state: BarState = REST;
@@ -35,9 +37,9 @@ export class Session {
   ) {}
 
   private set(change: Partial<BarState>) {
-    clearTimeout(this.rest);
-    this.state = { ...this.state, ...change };
+    this.state = { ...this.state, away: false, ...change };
     this.show(this.state);
+    this.leave();
     if (!this.state.input && !this.state.held) for (const go of this.waiting.splice(0)) go();
   }
 
@@ -74,8 +76,11 @@ export class Session {
 
   private leave() {
     clearTimeout(this.rest);
-    if (this.state.mode !== 'done' || this.over || this.drawn || this.state.text.length > GLANCE) return;
-    this.rest = setTimeout(() => this.set(REST), GLANCE_MS);
+    if (this.over) return;
+    const { mode, text, mic, words, away } = this.state;
+    if (mode === 'done' && !this.drawn && text.length <= GLANCE) this.rest = setTimeout(() => this.set(REST), GLANCE_MS);
+    else if (mode === 'ready' && mic && !words) this.rest = setTimeout(() => this.set(REST), IDLE_MS);
+    else if (mode === 'rest' && !away) this.rest = setTimeout(() => this.set({ away: true }), IDLE_MS);
   }
 
   again() {
@@ -195,6 +200,5 @@ export class Session {
     this.running = this.answer = this.agree = null;
     if (signal.aborted) this.drawn = false;
     this.set({ ...end, mic: false, input: false, words: '', held: false });
-    this.leave();
   }
 }

@@ -1,5 +1,5 @@
-import { describe, expect, test } from 'bun:test';
-import { Session } from '../app/session.ts';
+import { describe, expect, jest, test } from 'bun:test';
+import { IDLE_MS, Session } from '../app/session.ts';
 import type { Run } from '../app/session.ts';
 import type { BarState } from '../app/state.ts';
 
@@ -128,5 +128,28 @@ describe('session', () => {
     session.again();
     await tick();
     expect(tasks).toEqual(['open the news', 'open the news']);
+  });
+
+  test('leaves the screen when it is not used, and comes back when called', () => {
+    jest.useFakeTimers();
+    try {
+      const { session, now } = talk(async () => ({ ok: true, text: '', steps: 1 }));
+      session.close();
+      session.reading(true);
+      jest.advanceTimersByTime(IDLE_MS);
+      expect(now().away).toBe(false);
+      session.reading(false);
+      jest.advanceTimersByTime(IDLE_MS - 1);
+      expect(now().away).toBe(false);
+      jest.advanceTimersByTime(1);
+      expect(now()).toMatchObject({ mode: 'rest', away: true });
+      session.open(true);
+      expect(now()).toMatchObject({ mode: 'ready', away: false, mic: true });
+      // Called but not spoken to: the microphone does not stay on.
+      jest.advanceTimersByTime(IDLE_MS);
+      expect(now()).toMatchObject({ mode: 'rest', mic: false });
+    } finally {
+      jest.useRealTimers();
+    }
   });
 });
