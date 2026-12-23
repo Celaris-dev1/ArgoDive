@@ -31,7 +31,7 @@ describe('dive', () => {
     const pc = fakeComputer();
     const model = script(act({ do: 'set', n: 0, text: 'hi' }, { do: 'click', n: 1 }), ['done', { text: 'Saved.' }], yes);
     const outcome = await dive('write hi and save', new Screen(pc.driver), model.ask, people());
-    expect(outcome).toEqual({ ok: true, text: 'Saved.', steps: 2 });
+    expect(outcome).toEqual({ ok: true, text: 'Saved.', steps: 2, wrote: ['hi'] });
     expect(pc.state).toMatchObject({ value: 'hi', saved: true });
     // The window that opened is the one shown next.
     expect(JSON.stringify(model.seen[1])).toContain('* Saved');
@@ -63,10 +63,44 @@ describe('dive', () => {
   test('ends with the last action when the screen backs it up, and goes on when it does not', async () => {
     const last: Move = ['act', { saying: 'Writing', actions: [{ do: 'set', n: 0, text: 'hi' }], finish: 'Written.' }];
     const good = script(last, yes);
-    expect(await dive('write hi', new Screen(fakeComputer().driver), good.ask, people())).toEqual({ ok: true, text: 'Written.', steps: 1 });
+    expect(await dive('write hi', new Screen(fakeComputer().driver), good.ask, people())).toEqual({ ok: true, text: 'Written.', steps: 1, wrote: ['hi'] });
     const bad = script(last, ['verdict', { finished: false, missing: 'It is not saved.' }], ['give_up', { text: 'x' }]);
     await dive('write hi and save', new Screen(fakeComputer().driver), bad.ask, people());
     expect(JSON.stringify(bad.seen[2])).toContain('Not finished yet: It is not saved.');
+  });
+
+  test('switching to the window already in use does not cost another look', async () => {
+    const pc = fakeComputer();
+    const model = script(act({ do: 'window', title: 'Note' }, { do: 'set', n: 0, text: 'hi' }), ['done', { text: 'x' }], yes);
+    expect(await dive('write hi', new Screen(pc.driver), model.ask, people())).toMatchObject({ ok: true, steps: 2 });
+    expect(pc.state.value).toBe('hi');
+    const alone = script(act({ do: 'window', title: 'Note' }), ['give_up', { text: 'x' }]);
+    await dive('go to the note', new Screen(fakeComputer().driver), alone.ask, people());
+    expect(JSON.stringify(alone.seen[1])).toContain('already the one in use');
+  });
+
+  test("the person's own text is never replaced without a yes, and Dive's own text is", async () => {
+    const wipe = act({ do: 'set', n: 0, text: 'new' });
+    const run = async (yes: boolean, moves: Move[], wrote?: string[]) => {
+      const pc = fakeComputer({ document: true });
+      pc.state.value = 'Dear Ada';
+      const person = people(yes);
+      const model = script(...moves);
+      const past = wrote ? [{ asked: 'write', did: '', answer: '', wrote }] : [];
+      await dive('write a note', new Screen(pc.driver), model.ask, person, undefined, past);
+      return { value: pc.state.value, asked: person.asked, told: JSON.stringify(model.seen[1]) };
+    };
+    const give: Move = ['give_up', { text: 'x' }];
+    const first = await run(true, [wipe, give]);
+    expect(first).toMatchObject({ value: 'Dear Ada', asked: [] });
+    expect(first.told).toContain('Add below it');
+    expect(await run(false, [wipe, wipe, give])).toMatchObject({ value: 'Dear Ada', asked: ['Replace the text that is already there'] });
+    expect(await run(true, [wipe, wipe, give])).toMatchObject({ value: 'new' });
+    expect(await run(false, [wipe, give], ['Dear Ada'])).toMatchObject({ value: 'new', asked: [] });
+    // Added to the person's words, Dive's own do not make the whole document Dive's.
+    expect(await run(false, [wipe, give], ['Ada'])).toMatchObject({ value: 'Dear Ada' });
+    const all = act({ do: 'keys', keys: 'ctrl+a' }, { do: 'type', text: 'new' });
+    expect(await run(true, [all, give])).toMatchObject({ value: 'Dear Ada' });
   });
 
   test('keeps only the newest screen in what it sends', async () => {

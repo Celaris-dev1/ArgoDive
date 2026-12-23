@@ -164,6 +164,7 @@ export class Session {
         ready(resolve);
       });
     let end: Pick<BarState, 'mode' | 'text'>;
+    let wrote: string[] | undefined;
     try {
       const outcome = await this.run(
         task,
@@ -196,13 +197,14 @@ export class Session {
         signal,
         this.past,
       );
+      wrote = outcome.wrote;
       end = { mode: outcome.ok ? 'done' : 'failed', text: outcome.text };
     } catch (error) {
       end = signal.aborted
         ? { mode: 'done', text: 'Stopped' }
         : { mode: 'failed', text: error instanceof Error ? error.message : 'Something went wrong.' };
     }
-    this.past = [...this.past, { asked: task, did: did.slice(-12).join('; '), answer: end.text }].slice(-REMEMBER);
+    this.past = [...this.past, { asked: task, did: did.slice(-12).join('; '), answer: end.text, wrote }].slice(-REMEMBER);
     this.spokeAt = Date.now();
     this.running = this.answer = this.agree = null;
     if (signal.aborted) this.drawn = false;

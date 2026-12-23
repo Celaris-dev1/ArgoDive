@@ -222,6 +222,14 @@ export class Screen {
     return row ? row.slice(row.indexOf(mark) + mark.length).trim() : '';
   }
 
+  row(n: number): { label: string; height: number } {
+    return { label: this.label(n), height: this.frames.get(n)?.h ?? 0 };
+  }
+
+  rows(): { label: string; height: number }[] {
+    return [...(this.last?.tree ?? '').matchAll(/\[(\d+)\] /g)].map((found) => this.row(Number(found[1])));
+  }
+
   /** Runs the actions in order, stops at the first that fails, then looks again. */
   async act(actions: readonly Action[], signal?: AbortSignal): Promise<{ report: string; look: Look; stuck: boolean }> {
     const before = this.last ?? (await this.look(signal));
@@ -229,6 +237,7 @@ export class Screen {
     const notes: string[] = [];
     let steps: Step[] = [];
     let stopped = false;
+    let there = false;
     let sent: Step[] = [];
 
     const flush = async () => {
@@ -258,7 +267,7 @@ export class Screen {
         }
         if (failed || result.isError || rows.length === 0) {
           stopped = true;
-          notes.push(`${ran} of ${batch.length} actions worked, then: ${failed?.message ?? resultText(result)}`);
+          notes.push(`${ran} of ${batch.length} actions worked, then: ${plain(failed?.message ?? resultText(result))}`);
         }
         return;
       }
@@ -277,7 +286,13 @@ export class Screen {
           if (!stopped) notes.push(await this.open(action.name, known, signal));
         } else if (action.do === 'window') {
           await flush();
+          const from = this.whole ? undefined : this.current?.id;
           if (!stopped) notes.push(await this.switchTo(action.title, signal));
+          // Already there: the numbers still hold, so the rest can run without another look.
+          if (!stopped && from !== undefined && from === this.current?.id && !notes.at(-1)) {
+            there = actions.length === 1;
+            continue;
+          }
         } else if (action.do === 'screen') {
           await flush();
           if (!stopped) await this.showWhole(signal);
@@ -318,6 +333,7 @@ export class Screen {
     }
     const page = !stopped && actions.some((action) => action.do === 'open' && LINK.test(action.name));
     if (look.window && (page || !known.has(look.window.id))) look = await this.drawn(look, page, signal);
+    if (there) return { report: 'That window is already the one in use.', look, stuck: false };
     if (same(before, look)) {
       await sleep(SETTLE_MS, signal);
       look = await this.look(signal);
@@ -407,6 +423,7 @@ export class Screen {
   }
 
   private token(n: number): string {
+    if (!/\[\d+\] /.test(this.last?.tree ?? '')) throw new DriverError(NO_NUMBERS);
     if (!this.snapshot || !this.label(n)) throw new DriverError(`There is no [${n}] on the screen now.`);
     return `${this.snapshot}:${n}`;
   }
@@ -508,6 +525,10 @@ export class Screen {
   }
 }
 
+
+/** Some apps show their picture but do not say what is in it. */
+const NO_NUMBERS = 'This window gives no numbers. Point with x and y from the picture, or press keys.';
+const plain = (message: string) => (message.includes('has no rows') ? NO_NUMBERS : message);
 
 function rect(value: unknown): Rect | null {
   const v = (value ?? {}) as Record<string, unknown>;

@@ -1,5 +1,5 @@
 /** The loop: look, decide, act, look again, and check the result before saying it is done. */
-import { judge } from './safety.ts';
+import { judge, overwrites } from './safety.ts';
 import type { Ask, Message, Part, Tool } from './model.ts';
 import type { Action, Look, Rect, Screen } from './screen.ts';
 
@@ -33,6 +33,8 @@ export interface Outcome {
   ok: boolean;
   text: string;
   steps: number;
+  /** What Dive typed, so it can change its own words later without asking. */
+  wrote?: string[];
 }
 
 /** An earlier request in the same conversation, so "make it shorter" and "what about Monday?" make sense. */
@@ -41,6 +43,7 @@ export interface Turn {
   /** What was done for it, in Dive's own words. */
   did: string;
   answer: string;
+  wrote?: string[];
 }
 
 const MAX_STEPS = 40;
@@ -205,6 +208,20 @@ export async function dive(
   signal?: AbortSignal,
   past: readonly Turn[] = [],
 ): Promise<Outcome> {
+  const wrote: string[] = [];
+  const outcome = await work(task, screen, ask, hooks, signal, past, wrote);
+  return wrote.length > 0 ? { ...outcome, wrote } : outcome;
+}
+
+async function work(
+  task: string,
+  screen: Screen,
+  ask: Ask,
+  hooks: Hooks,
+  signal: AbortSignal | undefined,
+  past: readonly Turn[],
+  wrote: string[],
+): Promise<Outcome> {
   const messages: Message[] = [
     { role: 'system', content: SYSTEM },
     ...past.flatMap(({ asked, did, answer }): Message[] => [
@@ -235,6 +252,7 @@ export async function dive(
   let rejections = 0;
   let stuck = 0;
   let acted = false;
+  let warned = false;
   let repeated = { plan: '', times: 0 };
 
   const tools = hooks.mark ? [ACT, MARK, ASK, DONE, GIVE_UP] : [ACT, ASK, DONE, GIVE_UP];
@@ -325,8 +343,14 @@ export async function dive(
       continue;
     }
     const promised = typeof input.confirm === 'string' ? input.confirm.trim() : '';
-    if (promised || verdict.kind === 'ask') {
-      const about = [promised, verdict.kind === 'ask' ? verdict.about : ''].filter(Boolean).join('. ');
+    const lost = overwrites(plan, screen.rows(), (n) => screen.row(n), [...past.flatMap((turn) => turn.wrote ?? []), ...wrote]);
+    if (lost && !warned) {
+      warned = true;
+      reply('Not run: that would delete text the person already had there. Add below it, or use a new document. Only if they asked for it to be replaced, send this again.');
+      continue;
+    }
+    if (promised || lost || verdict.kind === 'ask') {
+      const about = [promised, lost ? 'Replace the text that is already there' : '', verdict.kind === 'ask' ? verdict.about : ''].filter(Boolean).join('. ');
       if (!(await hooks.confirm(about, verdict.kind === 'ask' ? verdict.action : plan.at(-1)))) {
         log.push(`The person refused: ${about}`);
         reply('The person said no. Do not try it another way. Finish the rest, or call give_up.');
@@ -364,6 +388,7 @@ export async function dive(
     for (const action of plan) if (action.do === 'open') opened.set(action.name, (opened.get(action.name) ?? 0) + 1);
     const acting = performance.now();
     acted = true;
+    for (const action of plan) if (action.do === 'set' || action.do === 'type') wrote.push(action.text);
     const result = await screen.act(plan, signal);
     look = result.look;
     hooks.event?.({ type: 'acted', report: result.report, actMs: Math.round(performance.now() - acting) });
