@@ -29,6 +29,7 @@ const MAX_REJECTIONS = 2;
 const SYSTEM = `You use the person's computer for them. Each turn you get a picture of the current window and a list of its parts, numbered like [12].
 - Use act to work. Put every action you are already sure of in one act call, in order; stop where you need to see the result first.
 - Point at things by number. Use x and y (pixels of the picture) only for something that has no number.
+- If a menu, pop-up or the taskbar is not in the picture, use screen to see everything and point with x and y; use window to go back. Keyboard shortcuts are often quicker.
 - Numbers change after every act, so always use the newest list.
 - For the menu bar, use menu with the whole path instead of clicking menus open.
 - To fill a field, use set with its number, or click it and then type.
@@ -43,7 +44,7 @@ const ACT: Tool = {
   type: 'function',
   function: {
     name: 'act',
-    description: 'Do one or more things on the screen, in order. open, window and wait must come last.',
+    description: 'Do one or more things on the screen, in order. open, window, screen and wait must come last.',
     parameters: {
       type: 'object',
       properties: {
@@ -58,9 +59,9 @@ const ACT: Tool = {
             properties: {
               do: {
                 type: 'string',
-                enum: ['click', 'type', 'set', 'keys', 'menu', 'scroll', 'open', 'window', 'wait'],
+                enum: ['click', 'type', 'set', 'keys', 'menu', 'scroll', 'open', 'window', 'screen', 'wait'],
                 description:
-                  'type: add text where the cursor is, or in n. set: replace all text in n. keys: press keys such as enter or ctrl+l. menu: run an item of the menu bar by its path. open: start an app or a web address. window: switch to an open window by title.',
+                  'type: add text where the cursor is, or in n. set: replace all text in n. keys: press keys such as enter or ctrl+l. menu: run an item of the menu bar by its path. open: start an app or a web address. window: switch to an open window by title. screen: show the whole screen.',
               },
               n: { type: 'integer', description: 'Number of the target.' },
               x: { type: 'number' },
@@ -226,7 +227,9 @@ async function verify(task: string, log: string[], claim: string, look: Look, as
 function show(look: Look): Part[] {
   const open = look.windows.map((w) => `${w.id === look.window?.id ? '* ' : '- '}${w.title || w.app} (${w.app})`);
   const size = look.picture ? ` Picture: ${look.picture.width}x${look.picture.height} pixels.` : '';
-  const words = look.window
+  const words = look.whole
+    ? `The whole screen. Point with x and y.${size}\nOpen windows:\n${open.join('\n')}`
+    : look.window
     ? `Open windows (* is the one shown):\n${open.join('\n')}\n${size}\n\n${look.tree}`
     : 'No window is open. Use open to start an app.';
   return [
@@ -290,6 +293,8 @@ export function toAction(value: unknown): Action | null {
       const title = v.title ?? v.name;
       return typeof title === 'string' && title.trim() ? { do: 'window', title } : null;
     }
+    case 'screen':
+      return { do: 'screen' };
     case 'wait':
       return { do: 'wait', ...(num('ms') !== undefined ? { ms: num('ms') as number } : {}) };
     default:

@@ -48,12 +48,21 @@ try {
   ));
   console.log(report, describe(look));
   const written = look;
-  ({ report, look } = await timed('menu', () =>
-    screen.act([
-      { do: 'menu', path: ['Edit', 'Select All'] },
-      { do: 'type', text: 'Typed over it' },
-    ]),
-  ));
+  if (process.platform === 'win32') {
+    // Notepad's menus open outside its window, so this goes through the whole screen.
+    const edit = Number(/\[(\d+)\] MenuItem "Edit"/.exec(look.tree)?.[1]);
+    await timed('open menu', () => screen.act([{ do: 'click', n: edit }]));
+    ({ report, look } = await timed('whole screen', () => screen.act([{ do: 'screen' }])));
+    console.log(report, `whole=${look.whole}`, `${look.picture?.width}x${look.picture?.height}`);
+    if (look.picture) await Bun.write('whole-screen.png', Buffer.from(look.picture.data, 'base64'));
+    ({ report } = await timed('menu key', () => screen.act([{ do: 'keys', keys: 'a' }, { do: 'type', text: 'Typed over it' }])));
+    console.log(report);
+    ({ report, look } = await timed('back', () => screen.act([{ do: 'window', title: 'Notepad' }])));
+  } else {
+    ({ report, look } = await timed('menu', () =>
+      screen.act([{ do: 'menu', path: ['Edit', 'Select All'] }, { do: 'type', text: 'Typed over it' }]),
+    ));
+  }
   console.log(report, describe(look));
   if (!look.tree.includes('Typed over it') || look.tree.includes('was here')) failed = 'The menu did not select the text.';
   look = written;

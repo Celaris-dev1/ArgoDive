@@ -23,3 +23,9 @@ jobs:
       - name: Use a real window
         if: runner.os == 'Windows'
         run: bun test/smoke.ts
+      - uses: actions/upload-artifact@v4
+        if: always() && runner.os == 'Windows'
+        with:
+          name: whole-screen
+          path: whole-screen.png
+          if-no-files-found: ignore

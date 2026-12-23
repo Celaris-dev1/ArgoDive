@@ -22,6 +22,8 @@ export interface Look {
   window: Window | null;
   /** Rows such as `[12] button "Save"`; the number is how an action names its target. */
   tree: string;
+  /** The picture is of the whole screen, not of one window. */
+  whole?: true;
   picture?: Picture;
 }
 
@@ -34,6 +36,7 @@ export type Action =
   | { do: 'scroll'; direction: 'up' | 'down' | 'left' | 'right'; amount?: number; n?: number }
   | { do: 'open'; name: string }
   | { do: 'window'; title: string }
+  | { do: 'screen' }
   | { do: 'wait'; ms?: number };
 
 /** Keys that act on the cursor or the selection must be real ones; quiet typing inserts beside a selection. */
@@ -69,6 +72,7 @@ const sleep = (ms: number, signal?: AbortSignal) =>
 export class Screen {
   private current: Window | null = null;
   private popup: number | null = null;
+  private whole = false;
   private snapshot = '';
   private last: Look | null = null;
   private ready = false;
@@ -124,6 +128,7 @@ export class Screen {
       this.ready = true;
     }
     const windows = await this.windows(signal);
+    if (this.whole) return this.lookWhole(windows, signal);
     this.current = windows.find((w) => w.id === this.current?.id) ?? windows[0] ?? null;
     if (!this.current) {
       this.snapshot = '';
@@ -144,17 +149,15 @@ export class Screen {
     this.snapshot = typeof state.snapshot_id === 'string' ? state.snapshot_id : '';
     let tree = typeof state.tree_markdown === 'string' ? state.tree_markdown : resultText(result);
     if (tree.length > MAX_TREE_CHARS) tree = `${tree.slice(0, MAX_TREE_CHARS)}\n(list cut short)`;
-    const image = result.content?.find((part) => part.type === 'image' && part.data);
-    const width = Number(state.screenshot_width);
-    const height = Number(state.screenshot_height);
-    this.last = {
-      windows,
-      window: this.current,
-      tree,
-      ...(image?.data && width > 0 && height > 0
-        ? { picture: { mimeType: image.mimeType ?? 'image/png', data: image.data, width, height } }
-        : {}),
-    };
+    this.last = { windows, window: this.current, tree, ...picture(result) };
+    return this.last;
+  }
+
+  /** Everything the person sees: menus, pop-ups and the taskbar are outside any one window. */
+  private async lookWhole(windows: Window[], signal?: AbortSignal): Promise<Look> {
+    const result = await this.call('get_desktop_state', { max_image_dimension: MAX_PICTURE_SIDE }, signal);
+    this.snapshot = '';
+    this.last = { windows, window: null, tree: '', whole: true, ...picture(result) };
     return this.last;
   }
 
@@ -177,6 +180,12 @@ export class Screen {
 
     const flush = async () => {
       if (steps.length === 0) return;
+      if (this.whole) {
+        const batch = steps;
+        steps = [];
+        for (const { tool, args } of batch) await this.call(tool, { ...args, scope: 'desktop' }, signal);
+        return;
+      }
       if (!this.current) throw new DriverError('No window is open.');
       const batch = steps;
       steps = [];
@@ -207,6 +216,9 @@ export class Screen {
         } else if (action.do === 'window') {
           await flush();
           if (!stopped) notes.push(await this.switchTo(action.title, signal));
+        } else if (action.do === 'screen') {
+          await flush();
+          if (!stopped) await this.showWhole(signal);
         } else if (action.do === 'wait') {
           await flush();
           if (!stopped) await sleep(Math.min(Math.max(action.ms ?? 1000, 0), 5000), signal);
@@ -224,11 +236,18 @@ export class Screen {
       if (action !== actions.at(-1)) notes.push('The actions after that were not run; look first.');
       break;
     }
-    if (!stopped) await flush();
+    try {
+      if (!stopped) await flush();
+    } catch (error) {
+      if (signal?.aborted || !(error instanceof DriverError)) throw error;
+      notes.push(error.message);
+      stopped = true;
+    }
 
     let look = await this.look(signal);
     const opened = look.windows.find((w) => !known.has(w.id));
     if (opened && opened.id !== this.current?.id) {
+      this.whole = false;
       this.current = opened;
       this.popup = null;
       look = await this.look(signal);
@@ -293,7 +312,7 @@ export class Screen {
     return `${this.snapshot}:${n}`;
   }
 
-  private step(action: Exclude<Action, { do: 'menu' | 'open' | 'window' | 'wait' }>): Step {
+  private step(action: Exclude<Action, { do: 'menu' | 'open' | 'window' | 'screen' | 'wait' }>): Step {
     switch (action.do) {
       case 'click': {
         const at =
@@ -347,9 +366,21 @@ export class Screen {
       // Models often repeat the whole row they were shown: "title (app)".
       windows.find((w) => `${w.title || w.app} (${w.app})`.toLowerCase() === wanted);
     if (!found) return `No open window matches "${title}".`;
-    this.current = found;
-    this.popup = null;
+    this.use(found);
     return '';
+  }
+
+  private use(window: Window) {
+    this.current = window;
+    this.popup = null;
+    this.whole = false;
+  }
+
+  /** The window in use comes to the front first, or the picture would show whatever covers it. */
+  private async showWhole(signal?: AbortSignal): Promise<void> {
+    if (this.current && !this.whole)
+      await this.call('bring_to_front', { pid: this.current.pid, window_id: this.current.id }, signal);
+    this.whole = true;
   }
 
   private async open(name: string, known: ReadonlySet<number>, signal?: AbortSignal): Promise<string> {
@@ -369,14 +400,21 @@ export class Screen {
       const windows = await this.windows(signal);
       const found = windows.find((w) => !known.has(w.id)) ?? windows.find((w) => pid > 0 && w.pid === pid);
       if (found) {
-        this.current = found;
-        this.popup = null;
+        this.use(found);
         return '';
       }
       await sleep(100, signal);
     }
     return `${name} was started but showed no new window yet.`;
   }
+}
+
+function picture(result: DriverResult): { picture?: Picture } {
+  const image = result.content?.find((part) => part.type === 'image' && part.data);
+  const width = Number(result.structuredContent?.screenshot_width);
+  const height = Number(result.structuredContent?.screenshot_height);
+  if (!image?.data || !(width > 0) || !(height > 0)) return {};
+  return { picture: { mimeType: image.mimeType ?? 'image/png', data: image.data, width, height } };
 }
 
 function same(a: Look, b: Look): boolean {
