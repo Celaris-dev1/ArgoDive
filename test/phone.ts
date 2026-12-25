@@ -183,9 +183,31 @@ async function useThePhone() {
 
   await bar.click('.close');
   await sleep(800);
-  // The eyes are pressed by a finger, and what lies beside them stays free.
+  await sayIt(bar);
+}
+
+/** Says something out loud to the phone while another app is in front, after pressing the eyes with a finger. */
+async function sayIt(bar: Page) {
+  await shell('input keyevent HOME');
+  await sleep(1_000);
+  await bar.run(`(() => { const usual = window.fromAndroid; window.heard = []; window.fromAndroid = (news) => { if (news.event && news.event !== 'level') heard.push(news); if (news.event === 'level') window.loudest = Math.max(window.loudest ?? 0, news.value); usual(news); }; })()`);
+  const [wide, high] = (/(\d+)x(\d+)/.exec(await shell('wm size')) ?? []).slice(1).map(Number) as [number, number];
+  const eyes = (await bar.run(`(() => { const { left, top, width, height } = document.querySelector('.face').getBoundingClientRect(); return { x: left + width / 2, y: top + height / 2, w: innerWidth, h: innerHeight, scale: devicePixelRatio }; })()`)) as Record<'x' | 'y' | 'w' | 'h' | 'scale', number>;
+  console.log('eyes', JSON.stringify(eyes), wide, high);
+  await shoot('eyes-again');
+  await shell('dumpsys window windows').then((all) => Bun.write('shots/windows.txt', all));
   const why = await bar.ask<string | null>('listen');
   console.log(`speech on this phone: ${why ?? 'there'}`);
+  if (why) return;
+  await sleep(1_500);
+  const micro = await shell('dumpsys audio | grep -iA12 "recording activity"');
+  console.log('microphone:', micro.slice(0, 1_200));
+  for (let i = 0; i < 2; i++) {
+    await Bun.spawn(['bash', '-c', 'espeak-ng -s 140 -w open.wav "open settings" && paplay open.wav']).exited;
+    await sleep(4_000);
+  }
+  await shoot('heard');
+  console.log('heard', JSON.stringify(await bar.run('({ heard, loudest: window.loudest })')), await front());
   await bar.ask('unlisten');
 }
 

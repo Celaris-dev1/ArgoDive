@@ -29,6 +29,7 @@ jobs:
           sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
           mkdir -p $ANDROID_AVD_HOME
           tools=$ANDROID_HOME/cmdline-tools/latest/bin
+          sudo apt-get install -y -q pulseaudio espeak-ng > sound.log 2>&1
           (yes | $tools/sdkmanager "$IMAGE" emulator platform-tools > sdk.log 2>&1
            echo no | $tools/avdmanager create avd -n phone -k "$IMAGE" -d pixel_7 >> sdk.log 2>&1
            touch phone.ready) &
@@ -39,7 +40,11 @@ jobs:
           tail -3 sdk.log
       - name: Start it
         run: |
-          nohup $ANDROID_HOME/emulator/emulator -avd phone -no-window -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 4096 -cores 4 > emulator.log 2>&1 &
+          # What is played on this machine is what the phone hears.
+          pulseaudio --start --exit-idle-time=-1
+          pactl load-module module-null-sink sink_name=air
+          pactl set-default-sink air && pactl set-default-source air.monitor
+          nohup $ANDROID_HOME/emulator/emulator -avd phone -allow-host-audio -no-window -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 4096 -cores 4 > emulator.log 2>&1 &
           sleep 10 && pgrep -f qemu-system > /dev/null || { cat emulator.log; exit 1; }
           timeout 240 $ANDROID_HOME/platform-tools/adb wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 1; done; input keyevent 82; settings put global window_animation_scale 1'
       - name: Use the app on it
