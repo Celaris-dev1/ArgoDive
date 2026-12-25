@@ -24,6 +24,7 @@ import { Session } from './session.ts';
 import { SETTINGS, SPOTS } from './state.ts';
 import type { Access, AI, AiBridge, Care, Drawing, Service, Settings, Spot, Voice, WelcomeBridge } from './state.ts';
 import { keepUpdated } from './update.ts';
+import { toLayout, watcher } from './watch.ts';
 
 const GATEWAY = process.env.DIVE_BASE_URL || 'https://argoai.top/dive/v1';
 const PAGE = 'https://argoai.top/dive';
@@ -134,13 +135,11 @@ export async function start() {
     put((spot.startsWith('top') ? spot.replace('top', 'bottom') : spot.replace('bottom', 'top')) as Spot);
   }
 
-  /** The driver speaks in real pixels; windows are laid out in scaled ones. */
+  /** Where that is on the drawing. */
   function onOverlay(at: Rect): Rect {
     const origin = overlay.getBounds();
-    if (process.platform !== 'win32') return { ...at, x: at.x - origin.x, y: at.y - origin.y };
-    const start = displays.screenToDipPoint({ x: at.x, y: at.y });
-    const end = displays.screenToDipPoint({ x: at.x + at.w, y: at.y + at.h });
-    return { x: start.x - origin.x, y: start.y - origin.y, w: end.x - start.x, h: end.y - start.y };
+    const { x, y, w, h } = toLayout(at);
+    return { x: x - origin.x, y: y - origin.y, w, h };
   }
   const draw = (drawing: Drawing) => overlay.webContents.send('draw', drawing);
 
@@ -209,8 +208,9 @@ export async function start() {
     if (on) globalShortcut.register('Escape', () => session.escape());
   }
 
+  const watch = watcher(here, toLayout);
   const kept = keeping({ desktop: app.getPath('desktop'), documents: app.getPath('documents'), downloads: app.getPath('downloads') }, app.getPath('home'));
-  const view = (driver: Driver) => new Screen(driver, undefined, { pid: process.pid, aside, lighten, isPrivate, ...kept, about: settings.notes ? `${kept.about}\nThe person asked you to always keep this in mind: ${settings.notes}` : kept.about });
+  const view = (driver: Driver) => new Screen(driver, undefined, { pid: process.pid, aside, lighten, isPrivate, ...kept, watch: (...what) => aside(() => watch(...what)), about: settings.notes ? `${kept.about}\nThe person asked you to always keep this in mind: ${settings.notes}` : kept.about });
   const isPrivate = (name: string) => {
     const app = name.toLowerCase();
     return settings.hidden.toLowerCase().split(',').some((each) => each.trim() !== '' && app.includes(each.trim()));

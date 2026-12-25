@@ -15,3 +15,5 @@ await make({ entrypoints: ['app/page.ts'], target: 'browser' });
 for (const file of ['page.html', 'theme.css', 'eyes.css', 'bar.css', 'overlay.css', 'settings.css', 'welcome.css', 'ai.css', 'tray.png', 'trayTemplate.png', 'trayTemplate@2x.png']) await cp(`app/${file}`, `${out}/${file}`);
 await cp('node_modules/@fontsource-variable/geist/files/geist-latin-wght-normal.woff2', `${out}/geist.woff2`);
 await cp('node_modules/@fontsource-variable/shantell-sans/files/shantell-sans-latin-wght-normal.woff2', `${out}/shantell.woff2`);
+// Not part of the app: the reaction test needs the same surroundings.
+if (process.argv.includes('--test')) await make({ entrypoints: ['test/react.ts'], target: 'node', external });

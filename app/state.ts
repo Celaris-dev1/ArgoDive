@@ -54,6 +54,14 @@ export type Spot = (typeof SPOTS)[number];
 /** Whose AI thinks: Argo's with an invite code, the person's own, or nobody's yet. */
 export type AI = { from: 'argo' | 'none' } | { from: 'own'; name: string; baseUrl: string; model: string };
 
+/** A spot of the screen, in parts of its width and height. */
+export interface Watched {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
 export interface Settings {
   ai: AI;
   /** What Dive asks about first. */

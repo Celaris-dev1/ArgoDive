@@ -65,6 +65,7 @@ const welcome: WelcomeBridge = {
   finish: ask('finish'),
 };
 contextBridge.exposeInMainWorld('dive', {
+  sight: { started: send('sight-started'), seen: send('sight-seen') },
   bar,
   settings,
   welcome,

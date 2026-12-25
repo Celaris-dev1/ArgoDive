@@ -7,6 +7,7 @@ import { dive, headStart, toAction } from '../src/engine.ts';
 import type { Ask, Message } from '../src/model.ts';
 import { judge, overwrites, replaces, unsaves } from '../src/safety.ts';
 import { Screen } from '../src/screen.ts';
+import type { Action } from '../src/screen.ts';
 import { fakeComputer } from './fakes.ts';
 
 type Move = [name: string, input: unknown];
@@ -530,4 +531,30 @@ test('a second message is not mistaken for sending the first one again', async (
   const model = script(send('Hi Ada'), send('Hi Ben'), send('Hi Cem'), ['give_up', { text: 'x' }]);
   await dive('greet Ada, Ben and Cem', new Screen(pc.driver), model.ask, person);
   expect(person.asked).toEqual(['Press "Send"', 'Press "Send"', 'Press "Send"']);
+});
+
+test('reacting follows the spot live and presses the key each time it changes', async () => {
+  const pc = fakeComputer();
+  const watched: unknown[] = [];
+  const screen = new Screen(pc.driver, undefined, {
+    watch: async (at, react, until) => {
+      watched.push(at, until);
+      await react();
+      await react();
+      return 2;
+    },
+  });
+  await screen.look();
+  const { report, stuck } = await screen.act([toAction({ do: 'react', n: 1, keys: 'space', times: 2 }) as Action]);
+  expect(watched).toEqual([{ x: 10, y: 60, w: 80, h: 30 }, { times: 2, ms: 30_000 }]);
+  expect(pc.calls.filter(({ tool }) => tool === 'press_key').map(({ args }) => args)).toEqual([{ key: 'space', scope: 'desktop' }, { key: 'space', scope: 'desktop' }]);
+  expect({ report, stuck }).toEqual({ report: 'It changed 2 of 2 times; space was pressed at once each time.', stuck: false });
+});
+
+test('only harmless keys are pressed over and over without asking', () => {
+  const press = (keys: string, app = 'Game') => judge([{ do: 'react', n: 1, keys, times: 5, seconds: 5 }], app, () => '').kind;
+  expect(['space', 'w', 'left', 'F5'].map((keys) => press(keys))).toEqual(['ok', 'ok', 'ok', 'ok']);
+  expect(['enter', 'delete', 'ctrl+w', 'alt+f4'].map((keys) => press(keys))).toEqual(['ask', 'ask', 'ask', 'ask']);
+  expect([press('y', 'Terminal'), press('a', 'WhatsApp')]).toEqual(['ask', 'ask']);
+  expect(judge([{ do: 'react', n: 1, times: 1, seconds: 5 }], 'Notes', () => '').kind).toBe('ok');
 });

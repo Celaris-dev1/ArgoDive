@@ -35,6 +35,9 @@ export function judge(actions: readonly Action[], app: string, label: (n: number
       const keys = action.keys.replace(/\s/g, '');
       if (SENDS.test(keys) || (chat && /^(?:enter|return)$/i.test(keys))) return { kind: 'ask', about: `Press ${action.keys}, which can send what is written`, action };
     }
+    // Nobody looks before each press, so only keys that cannot send, delete or run something go without asking.
+    if (action.do === 'react' && action.keys && (chat || TERMINAL.test(app) || !/^(?:[a-z0-9]|space|tab|esc(?:ape)?|f5|(?:arrow)?(?:up|down|left|right)|page ?(?:up|down))$/i.test(action.keys)))
+      return { kind: 'ask', about: `Press ${action.keys} each time it changes`, action };
     if (action.do === 'save' && (!THEIRS.test(action.path) || /(?:^|[\\/])\.\.?(?:[\\/]|$)/.test(action.path))) return { kind: 'ask', about: `Save it as ${action.path}`, action };
     if (action.do === 'type' && TERMINAL.test(app)) return { kind: 'ask', about: `Type in ${app}: ${action.text}`, action };
   }

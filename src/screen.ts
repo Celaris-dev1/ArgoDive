@@ -46,6 +46,9 @@ export interface Look {
   picture?: Picture;
 }
 
+/** Follows a spot of the screen live, and says how often `react` was called for it. */
+export type Watch = (at: Rect, react: () => Promise<unknown>, until: { times: number; ms: number }, signal?: AbortSignal) => Promise<number>;
+
 export type Action =
   | { do: 'click'; n?: number; x?: number; y?: number; button?: 'left' | 'right'; count?: number }
   | { do: 'type'; text: string; n?: number }
@@ -58,6 +61,8 @@ export type Action =
   | { do: 'folder'; path: string }
   /** Saves a new document as this file, in one go. */
   | { do: 'save'; path: string }
+  /** Presses keys the moment a spot changes, far quicker than looking again would be. */
+  | { do: 'react'; n?: number; x?: number; y?: number; w?: number; h?: number; keys?: string; times: number; seconds: number }
   | { do: 'screen' }
   | { do: 'see' }
   | { do: 'wait'; ms?: number };
@@ -142,7 +147,7 @@ export class Screen {
     private readonly driver: Driver,
     /** Windows Dive must not use, such as the terminal it was started from. */
     private hidden: ReadonlySet<number> = new Set(),
-    readonly own: { /** What the model should always know: where the person keeps things, and what they asked to be kept in mind. */ about?: string; /** Apps Dive never looks at. */ isPrivate?: (app: string) => boolean; /** Corrects a guessed path. */ rightPath?: (text: string) => string; makeFolder?: (path: string) => Promise<string>; /** The real path behind one such as `~/Desktop/plan.txt`. */ whole?: (path: string) => string; pid?: number; lighten?: Lighten; aside?: <T>(look: () => Promise<T>) => Promise<T> } = {},
+    readonly own: { /** What the model should always know: where the person keeps things, and what they asked to be kept in mind. */ about?: string; /** Apps Dive never looks at. */ isPrivate?: (app: string) => boolean; /** Corrects a guessed path. */ rightPath?: (text: string) => string; makeFolder?: (path: string) => Promise<string>; watch?: Watch; /** The real path behind one such as `~/Desktop/plan.txt`. */ whole?: (path: string) => string; pid?: number; lighten?: Lighten; aside?: <T>(look: () => Promise<T>) => Promise<T> } = {},
   ) {}
 
   private async call(tool: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<DriverResult> {
@@ -316,7 +321,7 @@ export class Screen {
   async act(actions: readonly Action[], signal?: AbortSignal): Promise<{ report: string; look: Look; stuck: boolean }> {
     const before = this.last ?? (await this.look(signal));
     // How it looked before, for things that change without a word changing. It is ready long before the model has answered.
-    if (actions.some((action) => !['open', 'folder', 'save', 'screen', 'see', 'wait'].includes(action.do))) await this.see(signal);
+    if (actions.some((action) => !['open', 'folder', 'save', 'react', 'screen', 'see', 'wait'].includes(action.do))) await this.see(signal);
     const known = new Set(before.windows.map((w) => w.id));
     const notes: string[] = [];
     let steps: Step[] = [];
@@ -399,6 +404,9 @@ export class Screen {
             there = actions.length === 1;
             continue;
           }
+        } else if (action.do === 'react') {
+          await flush();
+          if (!stopped) notes.push(await this.react(action, signal));
         } else if (action.do === 'screen') {
           await flush();
           if (!stopped) await this.showWhole(signal);
@@ -476,8 +484,8 @@ export class Screen {
         }
       }
     }
-    // A folder is made without anything having to show it.
-    if (notes.includes(MADE) || notes.includes(SAVED)) still = false;
+    // These say themselves how they went; the screen may well look as it did before.
+    if (notes.includes(MADE) || notes.includes(SAVED) || actions.some((action) => action.do === 'react')) still = false;
     if (still) notes.push('Nothing changed on the screen.');
     return { report: notes.filter(Boolean).join(' ') || 'Done.', look, stuck: still || stopped };
   }
@@ -574,7 +582,7 @@ export class Screen {
     return `${this.snapshot}:${n}`;
   }
 
-  private step(action: Exclude<Action, { do: 'folder' | 'save' | 'menu' | 'open' | 'window' | 'screen' | 'see' | 'wait' }>): Step {
+  private step(action: Exclude<Action, { do: 'folder' | 'save' | 'react' | 'menu' | 'open' | 'window' | 'screen' | 'see' | 'wait' }>): Step {
     switch (action.do) {
       case 'click': {
         const at =
@@ -612,6 +620,20 @@ export class Screen {
           },
         };
     }
+  }
+
+  private async react(action: Extract<Action, { do: 'react' }>, signal?: AbortSignal): Promise<string> {
+    if (!this.own.watch) throw new DriverError('Reacting only works in the app.');
+    const at = this.place(action.n === undefined && !action.w ? { ...action, x: (action.x ?? 0) - 10, y: (action.y ?? 0) - 10, w: 20, h: 20 } : action);
+    if (!at) throw new DriverError('That spot is not known. Use see first, then give x and y.');
+    if (!this.whole) await this.toFront(signal);
+    const keys = action.keys?.split('+').map((key) => key.trim().toLowerCase()).filter(Boolean) ?? [];
+    const press = async () => {
+      if (keys.length > 1) await this.call('hotkey', { keys, scope: 'desktop' }, signal);
+      else if (keys.length === 1) await this.call('press_key', { key: keys[0], scope: 'desktop' }, signal);
+    };
+    const count = await this.own.watch(at, press, { times: action.times, ms: action.seconds * 1000 }, signal);
+    return `It changed ${count} of ${action.times} times${keys.length > 0 ? `; ${action.keys} was pressed at once each time` : ''}.`;
   }
 
   private holdsText(): boolean {
