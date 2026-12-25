@@ -32,6 +32,7 @@ for (const [names, windows, mac] of LETTERS) for (const [i, name] of [...names].
 export const canHold = (name: string) => Object.hasOwn(KEYS, name);
 
 const UTF8 = 0x08000100;
+const ARRIVES_MS = 100;
 
 let ready: Promise<Hands> | undefined;
 export const hands = () => (ready ??= open());
@@ -75,7 +76,10 @@ async function open(): Promise<Hands> {
       post(0, made);
       free(made);
     };
+    /** Where the pointer was just sent. A Mac takes a moment to say so itself, and a click must not land where it was before. */
+    let to = { x: 0, y: 0, at: 0 };
     const here = () => {
+      if (Date.now() - to.at < ARRIVES_MS) return { x: to.x, y: to.y };
       const made = event(null);
       const at = where(made) as { x: number; y: number };
       free(made);
@@ -101,7 +105,10 @@ async function open(): Promise<Hands> {
         free(name);
         free(program);
       },
-      to: (x, y) => send(moused(null, drag(), { x, y }, other())),
+      to(x, y) {
+        to = { x, y, at: Date.now() };
+        send(moused(null, drag(), { x, y }, other()));
+      },
       async type(text) {
         // A Mac takes about twenty letters at a time; a new line is a key of its own.
         for (const part of text.match(/\n|[^\n]{1,20}/gu) ?? []) {
@@ -117,7 +124,9 @@ async function open(): Promise<Hands> {
       },
       move(dx, dy) {
         const at = here();
-        const made = moused(null, drag(), { x: at.x + dx, y: at.y + dy }, other());
+        const next = { x: at.x + dx, y: at.y + dy };
+        to = { ...to, ...next };
+        const made = moused(null, drag(), next, other());
         // A game that has caught the pointer only reads by how much it moved.
         set(made, 4, dx);
         set(made, 5, dy);

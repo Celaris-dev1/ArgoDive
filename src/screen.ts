@@ -192,8 +192,11 @@ export class Screen {
 
   /** Front window first. */
   async windows(signal?: AbortSignal): Promise<Window[]> {
-    const result = await this.call('list_windows', {}, signal);
+    // A Mac only keeps to the real order when it is asked for nothing but what shows.
+    const [result, showing] = await Promise.all([this.call('list_windows', {}, signal), process.platform === 'darwin' ? this.call('list_windows', { on_screen_only: true }, signal) : undefined]);
     const rows = result.structuredContent?.windows;
+    const order = new Map(((showing?.structuredContent?.windows ?? []) as Record<string, unknown>[]).map((row) => [row.window_id, row.z_index]));
+    const height = (row: Record<string, unknown>) => Number(order.get(row.window_id) ?? (order.size > 0 ? 0 : row.z_index) ?? 0);
     if (!Array.isArray(rows)) return [];
     const isPrivate = (row: Record<string, unknown>) => this.own.isPrivate?.(String(row.app_name ?? '')) ?? false;
     const open = (rows as Record<string, unknown>[]).filter((row) => Number(row.layer ?? 0) === 0 && Number(row.pid) > 0 && !this.hidden.has(Number(row.window_id)) && Number(row.pid) !== this.own.pid);
@@ -204,7 +207,7 @@ export class Screen {
         (a, b) =>
           Number(isAway(a.bounds)) - Number(isAway(b.bounds)) ||
           Number(Boolean(b.is_on_screen)) - Number(Boolean(a.is_on_screen)) ||
-          Number(b.z_index ?? 0) - Number(a.z_index ?? 0),
+          height(b) - height(a),
       )
       .map((row) => ({
         app: String(row.app_name ?? ''),

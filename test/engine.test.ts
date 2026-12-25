@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { SAVED } from '../src/folders.ts';
 import { dive, headStart, toAction } from '../src/engine.ts';
+import type { Driver } from '../src/driver.ts';
 import type { Ask, Message } from '../src/model.ts';
 import { judge, overwrites, replaces, unsaves } from '../src/safety.ts';
 import { Screen } from '../src/screen.ts';
@@ -622,4 +623,19 @@ test('long work forgets its old steps, but never its notes or what the person sa
   // Every answer still belongs to a step that is there.
   const calls = late.flatMap((message) => (message.role === 'assistant' ? (message.tool_calls ?? []).map(({ id }) => id) : []));
   expect(late.flatMap((message) => (message.role === 'tool' ? [message.tool_call_id] : []))).toEqual(calls);
+});
+
+test('goes by the order of what shows, where a Mac lists everything in no order', async () => {
+  const { platform } = process;
+  Object.defineProperty(process, 'platform', { value: 'darwin' });
+  try {
+    const row = (id: number, z: number, shows = true) => ({ app_name: `App ${id}`, title: '', pid: id, window_id: id, z_index: z, is_on_screen: shows, bounds: { x: 0, y: 0, width: 400, height: 300 } });
+    const driver: Driver = {
+      call: async (_, args = {}) => ({ structuredContent: { windows: args.on_screen_only ? [row(3, 2), row(1, 1)] : [row(1, 9), row(2, 8, false), row(3, 7)] } }),
+      close() {},
+    };
+    expect((await new Screen(driver).windows()).map(({ id }) => id)).toEqual([3, 1, 2]);
+  } finally {
+    Object.defineProperty(process, 'platform', { value: platform });
+  }
 });
