@@ -95,7 +95,7 @@ const SYSTEM = `You use the person's computer for them. Each turn you get a list
 ${process.platform === 'darwin' ? MAC : WINDOWS}
 - Do what was asked and nothing more. A new document stays unsaved unless they want it saved.
 - To make a new folder, use folder with its whole path instead of clicking.
-- For the menu bar, use menu with the whole path instead of clicking menus open.
+- For the menu bar, use menu with the whole path instead of clicking menus open, even when they are closed; guess the usual names.
 - To fill a field, use set with its number, or click it and then type.
 - Text that was already in a document belongs to the person. Never replace or delete it unless they asked for that: open a new tab or document (often ctrl+n), or add below it. If you are then asked to save the old text, cancel and open the app again; never choose not to save it. When an app offers to bring back unsaved work, say yes.
 - Read what happened. If nothing changed or an action failed, try another way instead of repeating it.
@@ -430,7 +430,8 @@ async function work(
     const check = await verify(task, before, log, said, look, screen, ask, signal);
     hooks.event?.({ type: 'checked', ...check });
     if (check.finished) {
-      if (learned?.length && plainAnswer(task, said)) hooks.memory?.set(task, { steps: learned, said });
+      // What was read from the screen may be something else the next time.
+      if (learned?.length) hooks.memory?.set(task, { steps: learned, said: plainAnswer(task, said) ? said : 'Done.' });
       return { ok: true, text: said, steps };
     }
     learned = null;
@@ -595,6 +596,8 @@ async function work(
     for (const action of plan) if (action.do === 'open') opened.set(action.name, (opened.get(action.name) ?? 0) + 1);
     const acting = performance.now();
     acted = true;
+    // A menu closes without a word about what it did, and opening it again to look would undo a switch.
+    const inMenu = plan.some((action) => action.do === 'menu' || (action.do === 'click' && /^(?:ax)?(?:check |radio )?menu ?item\b/i.test(screen.label(action.n))));
     const words = written(screen);
     for (const action of plan) if (action.do === 'set' || action.do === 'type') wrote.push(action.text);
     const from = look;
@@ -604,7 +607,7 @@ async function work(
     if (step) learned?.push(step);
     else learned = null;
     // Trouble is easier to understand with eyes than from a list.
-    see = result.stuck || plan.some((action) => action.do === 'see');
+    see = result.stuck || inMenu || plan.some((action) => action.do === 'see');
     hooks.event?.({ type: 'acted', report: result.report, actMs: Math.round(performance.now() - acting) });
     // Only the newest screen is sent, so what an edit replaced would be forgotten, by the model and by the check.
     const left = written(screen);

@@ -95,12 +95,19 @@ try {
     await screen.act([{ do: 'keys', keys: 'escape' }]);
   }
   await rm(file, { force: true });
-  if (process.platform === 'win32') {
-    const site = Bun.serve({ port: 0, fetch: () => new Response('<title>Dive test page</title><h1>A page made for Dive</h1>', { headers: { 'content-type': 'text/html' } }) });
+  {
+    const site = Bun.serve({ port: 0, fetch: () => new Response('<title>Dive test page</title><h1>A page made for Dive</h1><p><label>Full name <input></label><p><label>Email <input></label><p><label><input type=checkbox> Newsletter</label>', { headers: { 'content-type': 'text/html' } }) });
     ({ report, look } = await timed('browser', () => screen.act([{ do: 'open', name: `http://127.0.0.1:${site.port}/` }])));
     console.log(report, describe(look));
     console.log(JSON.stringify((await real.call('list_windows')).structuredContent?.windows, null, 1));
     if (!look.tree.includes('A page made for Dive')) failed ||= 'The web page was not the window in use.';
+    const at = (what: RegExp) => Number(look.tree.split('\n').find((row) => what.test(row))?.match(/\[(\d+)\]/)?.[1]);
+    const [name, email, tick] = [/(?:edit|entry|axtextfield).*full name/i, /(?:edit|entry|axtextfield).*email/i, /check ?box.*newsletter/i].map(at);
+    if (name && email && tick) {
+      ({ report, look } = await timed('form', () => screen.act([{ do: 'set', n: name, text: 'Ada Lovelace' }, { do: 'set', n: email, text: 'ada@example.com' }, { do: 'click', n: tick }])));
+      console.log(report, describe(look));
+      if (!look.tree.includes('Ada Lovelace') || !look.tree.includes('ada@example.com')) failed ||= 'The form was not filled in.';
+    } else failed ||= 'The form was not listed.';
     await site.stop(true);
   }
   look = written;

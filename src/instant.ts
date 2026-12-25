@@ -57,6 +57,10 @@ const LINK = /^(?:https?:\/\/\S+|(?:[\w-]+\.)+(?:com|org|net|edu|gov|io|dev|ai|a
 /** Words that name something in a program, or leave a choice open. */
 const NOT_AN_APP = /\b(?:it|that|this|them|one|file|files|folder|tab|window|menu|link|page|new|last|next|first|email|mail|inbox|browser|music|news|website|site|document|settings for)\b/i;
 
+/** What comes after the words to type, when it is not one of them: where they go, and what to do next. */
+const PLACE = /\b(?:in|into|inside) (?:(?:the|a|an) [^,]{1,40}|\S+(?: \S+)?)$|\b(?:in|into|inside|on|under|next to) (?:the|a|an) (?:\S+ ){0,4}(?:box|field|form|bar|cell|column|row|line|comments?|title|subject|document|note|window|page|app)\b/i;
+const ORDER = /(?:\band\b|\bthen\b|,)\s+(?:then\s+)?(?:click|tap|press|hit|tick|untick|check|uncheck|select|choose|pick|save|send|submit|open|close|scroll|search|delete|undo|copy|paste|turn|switch|put|make|type|write|go to|go back)\b/i;
+
 const IT = '(?: (?:it|this|that|the (?:text|selection|page|file|document)))?';
 const SHORTCUTS: [RegExp, keys: string, said: string, unseen?: true][] = [
   [new RegExp(`^copy${IT}$`), 'ctrl+c', 'Copied.', true],
@@ -160,8 +164,9 @@ function one(text: string, rows: readonly { n: number; label: string }[], mac: b
   if (click) return button(click[2] as string, rows, click[1]?.toLowerCase() === 'double' ? 2 : 1, click[1]?.toLowerCase() === 'right');
 
   const typed = /^type(?: in| out)?:? (?!(?:it|this|that|something|the (?:password|answer|date|time|address|code|name))\b)(.+)$/i.exec(text)?.[1];
-  if (typed && !/\b(?:in|into|inside) (?:the |a )?\S+(?: \S+)?$/i.test(typed)) {
-    const words = typed.replace(/^["'“](.+)["'”]$/, '$1');
+  const quoted = typed && /^["'“]([^"“”]+)["'”]$/.exec(typed)?.[1];
+  if (typed && (quoted || !(PLACE.test(typed) || ORDER.test(typed)))) {
+    const words = quoted || typed;
     return { saying: 'Typing', actions: [{ do: 'type', text: words }], said: 'Typed.' };
   }
 

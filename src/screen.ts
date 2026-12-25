@@ -100,7 +100,7 @@ const DRAW_WAIT_MS = 3_000;
 /** How long the save window gets to come up, and the file to be written. */
 const SAVE_WAIT_MS = 2_500;
 const PAGE_WAIT_MS = 6_000;
-const LINK = /^https?:\/\//i;
+const LINK = /^(?:https?|file):\/\//i;
 /** An address said or written without its beginning. */
 const BARE_LINK = /^(?:[\w-]+\.)+(?:com|org|net|edu|gov|io|dev|ai|app|co|me|info|tv|ng|uk|in|ke|gh|za|de|fr|eu|top)(?:\/\S*)?$/i;
 const BROWSER = /\b(edge|chrome|chromium|firefox|brave|opera|vivaldi|safari)\b/i;
@@ -212,6 +212,8 @@ export class Screen {
     const state = result.structuredContent ?? {};
     this.snapshot = typeof state.snapshot_id === 'string' ? state.snapshot_id : '';
     let tree = typeof state.tree_markdown === 'string' ? state.tree_markdown : resultText(result);
+    // Its items can be run by their path, which is one step instead of two.
+    tree = tree.replaceAll('; click it to open)', ')');
     if (tree.length > MAX_TREE_CHARS) tree = `${tree.slice(0, MAX_TREE_CHARS)}\n(list cut short)`;
     this.last = { windows, window: this.current, tree };
     this.locate(state);

@@ -19,6 +19,8 @@ test('clear requests are understood at once', () => {
   expect(does('press enter twice')).toEqual([{ do: 'keys', keys: 'enter' }, { do: 'keys', keys: 'enter' }]);
   expect(does('Hey Dive, click the format menu')).toEqual([{ do: 'click', n: 4 }]);
   expect(does('Type salt and pepper')).toEqual([{ do: 'type', text: 'salt and pepper' }]);
+  expect(does('type hello and press enter')).toEqual([{ do: 'type', text: 'hello' }, { do: 'keys', keys: 'enter' }]);
+  expect(does('type "stay and save it"')).toEqual([{ do: 'type', text: 'stay and save it' }]);
   expect(does('Open the calculator')).toEqual([{ do: 'open', name: 'calculator' }]);
   expect(does('save it')).toEqual([{ do: 'keys', keys: 'ctrl+s' }]);
   expect(does('find total on this page')).toEqual([{ do: 'keys', keys: 'ctrl+f' }, { do: 'type', text: 'total' }, { do: 'keys', keys: 'enter' }]);
@@ -43,6 +45,8 @@ test('anything unclear is left to the AI', () => {
     'type my address',
     'type the password',
     'type hello in the search box',
+    'type Ada Lovelace in the full name box and tick the newsletter',
+    'type hello in the big yellow comments box',
     'copy the second paragraph',
     'open the calculator and work out 18 times 24',
     'make it shorter',
