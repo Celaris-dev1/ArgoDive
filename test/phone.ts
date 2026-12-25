@@ -232,9 +232,10 @@ async function sayIt(bar: Page) {
   const { left, top, right, bottom } = await room();
   await shell(`input tap ${Math.round((left + right) / 2)} ${Math.round((top + bottom) / 2)}`);
   await until('a finger on the eyes makes it listen', async () => !['rest', undefined].includes(await bar.mode()));
+  await until('it says that it is listening', async () => (await bar.run(`document.querySelector('textarea').placeholder`)) === 'Listening');
   let done = false;
   for (let i = 0; i < 3 && !done; i++) {
-    await sleep(1_500);
+    if (i > 0) await sleep(1_500);
     await speak('open settings');
     done = await until('what was said happens', async () => /settings/.test(await front()), 8_000).then(() => true, () => false);
   }

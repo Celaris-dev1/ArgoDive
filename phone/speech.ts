@@ -10,6 +10,9 @@ export interface Ears {
 /** `words` gets everything heard so far, `over` comes after a pause. */
 export function ears(hear: { words(words: string): void; over(): void; deaf(why: BarState['deaf']): void }): Ears {
   let level: ((level: number) => void) | undefined;
+  /** Not every phone says that it is ready, but then it says how loud it is. */
+  let ready = () => {};
+  for (const sign of ['ready', 'level', 'words']) on(sign, () => ready());
   on<string>('words', hear.words);
   on('over', hear.over);
   on<number>('level', (now) => level?.(now));
@@ -17,8 +20,10 @@ export function ears(hear: { words(words: string): void; over(): void; deaf(why:
   return {
     async open(_, onLevel) {
       level = onLevel;
+      const opened = new Promise<void>((resolve) => (ready = resolve));
       const why = await native<BarState['deaf'] | null>('listen');
       if (why) throw Object.assign(new Error('Not heard.'), { name: why === 'blocked' ? 'NotAllowedError' : 'NotFoundError' });
+      await opened;
       return {
         stop() {
           level = undefined;

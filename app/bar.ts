@@ -102,8 +102,11 @@ export function mountBar(host: HTMLElement, { bridge, mic: openMic = startMic, v
         (level) => eyes.voice(level),
         settings.microphone,
       );
-      if (wantsMic && !mic) mic = opened;
-      else opened.stop();
+      if (!wantsMic || mic) return opened.stop();
+      mic = opened;
+      // Only from now on is anything heard.
+      input.placeholder = hint(state);
+      eyes.mood(mood(state));
     } catch (error) {
       bridge.deaf((error as Error).name === 'NotAllowedError' ? 'blocked' : 'missing');
     }
@@ -142,7 +145,8 @@ export function mountBar(host: HTMLElement, { bridge, mic: openMic = startMic, v
   }
 
   const mood = (s: BarState): Mood => {
-    if (s.mic) return 'listening';
+    if (s.mic && mic) return 'listening';
+    if (s.mic) return 'ready';
     if (s.held && s.mode === 'working') return 'held';
     return s.mode === 'confirm' ? 'asking' : s.mode;
   };
@@ -169,8 +173,8 @@ export function mountBar(host: HTMLElement, { bridge, mic: openMic = startMic, v
       $('.yes').textContent = agreeLabel(next.text);
       if (next.mic) input.value = next.words;
       else if (!next.input || (entered && next.mode !== 'ready')) input.value = '';
-      input.placeholder = hint(next);
-      input.ariaLabel = input.placeholder;
+      input.ariaLabel = hint(next);
+      input.placeholder = next.mic && !mic && next.loading === undefined ? '' : input.ariaLabel;
       face.ariaLabel = next.mode === 'working' ? 'Change something' : 'Talk to Dive';
       bar.classList.toggle('typing', !next.mic && input.value.trim() !== '');
       if (entered) {

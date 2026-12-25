@@ -58,12 +58,15 @@ class Shared private constructor(private val context: Context) {
                 wires.remove(page to with.getInt("key"))?.close()
                 ask.done()
             }
-            "load" -> work(ask) { load() }
+            "load" -> {
+                hearing(page)
+                work(ask) { load() }
+            }
             "save" -> work(ask) {
                 save(with.getString("text"))
                 for (other in pages) if (other !== page) other.tell("changed")
             }
-            "listen" -> ask.done(ears.getOrPut(page) { Ears(context, page::tell) }.start())
+            "listen" -> ask.done(hearing(page).start())
             "unlisten" -> ask.done(ears[page]?.stop())
             "say" -> ask.done(mouth.say(with.getString("text")) { page.tell("said") })
             "hush" -> ask.done(mouth.hush())
@@ -79,6 +82,8 @@ class Shared private constructor(private val context: Context) {
         }
         return true
     }
+
+    private fun hearing(page: Page): Ears = ears.getOrPut(page) { Ears(context, page::tell) }
 
     fun leave(page: Page) {
         pages -= page

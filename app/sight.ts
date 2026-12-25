@@ -58,7 +58,7 @@ export async function follow(thing: Watched, within: Watched, clock: Clock, star
   await live((frame) => {
     const { displayWidth, displayHeight, timestamp } = frame;
     const now = performance.now();
-    const late = now - (timestamp / 1000 - clock.ran + clock.at - performance.timeOrigin);
+    const late = now - (timestamp / 1000 - clock.ran + clock.at - performance.timeOrigin) + clock.hid;
     // Not every computer says when it was; on average it is half as old as the pictures are apart.
     const taken = now - (late < LATEST_MS ? Math.max(late, apart / 2) : apart / 2);
     if (Math.random() < 0.02) console.log('LATE', Math.round(late), 'apart', Math.round(apart));
@@ -89,6 +89,8 @@ export async function follow(thing: Watched, within: Watched, clock: Clock, star
 export interface Clock {
   ran: number;
   at: number;
+  /** How old a picture already is when the computer says that it was taken. */
+  hid: number;
 }
 
 /** Every new picture of the screen, the newest one only. The pointer is left out, because it would cover what it points at. */

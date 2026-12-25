@@ -1,6 +1,7 @@
 package top.argoai.dive
 
 import android.Manifest
+import android.annotation.TargetApi
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -8,8 +9,9 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
-import android.os.SystemClock
 import android.speech.RecognitionListener
+import android.speech.RecognitionSupport
+import android.speech.RecognitionSupportCallback
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
@@ -19,7 +21,6 @@ import java.util.Locale
 /** Something may go wrong this often in a row before the person is told that nothing can be heard. */
 private const val MOST_ERRORS = 4
 private const val AGAIN_MS = 150L
-private const val LEARNS_MS = 60_000L
 
 /** Listens until it is told to stop, and says what it hears while it is being said. */
 class Ears(private val context: Context, private val tell: (String, Any?) -> Unit) : RecognitionListener {
@@ -27,19 +28,38 @@ class Ears(private val context: Context, private val tell: (String, Any?) -> Uni
     private var listener: SpeechRecognizer? = null
     private var on = false
     private var errors = 0
-    /** Whether the phone hears by itself, without the internet. Off for a while once it turned out not to know the language. */
+    /** Whether the phone hears by itself, without the internet. */
     private var here = false
-    private var tryAgain = 0L
+    /** Whether it knows the language for that. Finding out only when somebody talks would cost their first words. */
+    private var knows = false
     private val wanted = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
         .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
         .putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault().toLanguageTag())
         .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
 
+    init {
+        if (Build.VERSION.SDK_INT >= 33 && SpeechRecognizer.isOnDeviceRecognitionAvailable(context)) learn()
+    }
+
+    @TargetApi(33)
+    private fun learn() {
+        val asked = SpeechRecognizer.createOnDeviceSpeechRecognizer(context)
+        asked.checkRecognitionSupport(wanted, context.mainExecutor, object : RecognitionSupportCallback {
+            override fun onSupportResult(support: RecognitionSupport) {
+                knows = Locale.getDefault().toLanguageTag() in support.installedOnDeviceLanguages
+                asked.destroy()
+            }
+
+            override fun onError(error: Int) = asked.destroy()
+        })
+    }
+
     /** Why it cannot listen, or nothing. */
     fun start(): String? {
         if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) return "blocked"
-        here = Build.VERSION.SDK_INT >= 31 && SystemClock.uptimeMillis() >= tryAgain && SpeechRecognizer.isOnDeviceRecognitionAvailable(context)
-        if (!here && !SpeechRecognizer.isRecognitionAvailable(context)) return "missing"
+        val online = SpeechRecognizer.isRecognitionAvailable(context)
+        here = Build.VERSION.SDK_INT >= 31 && (knows || !online) && SpeechRecognizer.isOnDeviceRecognitionAvailable(context)
+        if (!here && !online) return "missing"
         on = true
         errors = 0
         listen()
@@ -89,9 +109,8 @@ class Ears(private val context: Context, private val tell: (String, Any?) -> Uni
                 errors += 1
                 if (errors > MOST_ERRORS) return give("missing")
                 if (here && SpeechRecognizer.isRecognitionAvailable(context)) {
-                    // Android gets the language by itself once it was missed, and the phone's speech service hears meanwhile.
                     here = false
-                    tryAgain = SystemClock.uptimeMillis() + LEARNS_MS
+                    knows = false
                 }
                 listener?.destroy()
                 listener = null
@@ -113,7 +132,10 @@ class Ears(private val context: Context, private val tell: (String, Any?) -> Uni
         if (on) tell("level", ((loud + 2) / 12).coerceIn(0f, 1f).toDouble())
     }
 
-    override fun onReadyForSpeech(params: Bundle?) = Unit
+    override fun onReadyForSpeech(params: Bundle?) {
+        if (on) tell("ready", null)
+    }
+
     override fun onBeginningOfSpeech() = Unit
     override fun onBufferReceived(buffer: ByteArray?) = Unit
     override fun onEndOfSpeech() = Unit
