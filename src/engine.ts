@@ -1,9 +1,11 @@
 /** The loop: look, decide, act, look again, and check the result before saying it is done. */
 import { MADE } from './folders.ts';
 import { elsewhere, instant } from './instant.ts';
+import { again, numbered, numberSaid, wantsNumbers } from './numbers.ts';
 import { isTerminal, judge, overwrites, replaces, unsaves } from './safety.ts';
 import type { Answer, Ask, Message, Part, Tool } from './model.ts';
-import type { Action, Look, Rect, Screen } from './screen.ts';
+import type { Numbered } from './numbers.ts';
+import type { Action, Look, Picture, Rect, Screen } from './screen.ts';
 
 export type DiveEvent =
   | { type: 'step'; saying: string; actions: Action[]; thinkMs: number }
@@ -19,7 +21,11 @@ export interface Mark {
   text: string;
 }
 
+/** What Dive does by itself: everything but risky steps, nothing without a yes, or only pointing. */
+export type Care = 'risky' | 'all' | 'show';
+
 export interface Hooks {
+  care?: Care;
   /** Yes or no from the person, before something that can't be undone. */
   confirm(about: string, action?: Action): Promise<boolean>;
   /** A typed or spoken answer from the person. */
@@ -31,6 +37,8 @@ export interface Hooks {
   quiet?(): Promise<void>;
   /** Draws on the person's screen; left out where nothing can be drawn. */
   mark?(marks: Mark[]): void;
+  /** Writes a number on everything that can be pressed. */
+  numbers?(items: Numbered[]): void;
 }
 
 export interface Outcome {
@@ -39,6 +47,8 @@ export interface Outcome {
   steps: number;
   /** What Dive typed, so it can change its own words later without asking. */
   wrote?: string[];
+  /** The numbers now on the screen, for "click 12". */
+  numbers?: Numbered[];
 }
 
 /** An earlier request in the same conversation, so "make it shorter" and "what about Monday?" make sense. */
@@ -48,6 +58,7 @@ export interface Turn {
   did: string;
   answer: string;
   wrote?: string[];
+  numbers?: Numbered[];
 }
 
 const MAX_STEPS = 40;
@@ -61,7 +72,13 @@ const MAX_RETURNS = 2;
 /** This many steps in a row without effect end the work. */
 const MAX_STUCK = 8;
 
+/** What `Screen` says when the window asked for was already in front. */
+const THERE = 'That window is already the one in use.';
 const STUCK = 'I got stuck, so I stopped.';
+
+const WINDOWS = '- Open pages of Windows settings directly, such as ms-settings:colors. In a drop-down list, press the first letters of the choice and then enter.';
+const MAC = '- This is a Mac: shortcuts use cmd, not ctrl. Open pages of System Settings directly, such as x-apple.systempreferences:com.apple.Appearance-Settings.extension. In a dialog for opening or saving, press cmd+shift+g to type a whole path.';
+const ONLY_SHOW = '- The person wants to do everything themselves. You cannot click or type. Point with mark at the next thing to use and say what to do there.';
 
 const SYSTEM = `You use the person's computer for them. Each turn you get a list of the parts of the current window, numbered like [12], and a picture of it when that helps.
 - Use act to work. Put every action you are already sure of in one act call, in order; stop where you need to see the result first.
@@ -70,7 +87,7 @@ const SYSTEM = `You use the person's computer for them. Each turn you get a list
 - If a menu does not run or a pop-up or the taskbar is not in the picture, use screen first, then open the menu there and point with x and y; use window to go back. Keyboard shortcuts are often quicker.
 - Numbers change after every act, so always use the newest list.
 - After typing in a search or address box, press enter instead of clicking a button. To search the web or a well-known site, open its search address, such as https://www.youtube.com/results?search_query=words.
-- Open pages of Windows settings directly, such as ms-settings:colors. In a drop-down list, press the first letters of the choice and then enter.
+${process.platform === 'darwin' ? MAC : WINDOWS}
 - Do what was asked and nothing more. A new document stays unsaved unless they want it saved.
 - To make a new folder, use folder with its whole path instead of clicking.
 - For the menu bar, use menu with the whole path instead of clicking menus open.
@@ -221,19 +238,36 @@ export interface Head {
 }
 
 /** Starts on what was heard so far. If that turns out to be all of it, `dive` carries on from here. */
-export function headStart(task: string, screen: Screen, ask: Ask, marks: boolean, signal: AbortSignal, past: readonly Turn[] = []): Head {
-  const look = elsewhere(instant(task, [])) ? screen.glance(signal) : screen.look(signal);
-  const first = look.then((seen) => (instant(task, screen.rows()) ? null : ask([...opening(task, past, screen.own.folders), { role: 'user', content: show(seen, wantsPicture(task, seen)) }], toolbox(marks), signal)));
+export function headStart(task: string, screen: Screen, ask: Ask, { mark, care }: { mark: boolean; care?: Care }, signal: AbortSignal, past: readonly Turn[] = []): Head {
+  const numbers = wantsNumbers(task) || (past.at(-1)?.numbers !== undefined && numberSaid(task) !== undefined);
+  const quick = (rows: Parameters<typeof instant>[1]) => (care === 'show' ? null : instant(task, rows));
+  const look = elsewhere(quick([])) ? screen.glance(signal) : screen.look(signal);
+  const first = look.then(async (seen) => {
+    if (numbers || quick(screen.rows())) return null;
+    const picture = await pictureFor(wantsPicture(task, seen), seen, screen, signal);
+    return ask([...opening(task, past, screen.own.about, care), { role: 'user', content: show(seen, picture) }], toolbox(mark, care), signal);
+  });
   // Nobody may be waiting for these.
   look.catch(() => {});
   first.catch(() => {});
   return { task, screen, look, first };
 }
 
-const toolbox = (marks: boolean) => (marks ? [ACT, MARK, ASK, DONE, GIVE_UP] : [ACT, ASK, DONE, GIVE_UP]);
+/** The picture when it is wanted. When it is not, it is taken anyway while the model thinks, to compare with later. */
+async function pictureFor(wanted: boolean, look: Look, screen: Screen, signal?: AbortSignal): Promise<Picture | undefined> {
+  const seeing = screen.see(signal);
+  if (!wanted) {
+    seeing.catch(() => {});
+    return undefined;
+  }
+  await seeing;
+  return screen.light(look);
+}
 
-const opening = (task: string, past: readonly Turn[], folders = ''): Message[] => [
-  { role: 'system', content: folders ? `${SYSTEM}\n- ${folders}` : SYSTEM },
+const toolbox = (mark: boolean, care?: Care) => [...(care === 'show' ? [] : [ACT]), ...(mark ? [MARK] : []), ASK, DONE, GIVE_UP];
+
+const opening = (task: string, past: readonly Turn[], about = '', care?: Care): Message[] => [
+  { role: 'system', content: [SYSTEM, ...(care === 'show' ? [ONLY_SHOW] : []), ...(about ? [`- ${about}`] : [])].join('\n') },
   ...past.flatMap(({ asked, did, answer }): Message[] => [
     { role: 'user', content: asked },
     { role: 'assistant', content: [did && `(Done: ${did})`, answer].filter(Boolean).join('\n') || 'Done.' },
@@ -265,7 +299,8 @@ async function work(
   wrote: string[],
   head: Head | undefined,
 ): Promise<Outcome> {
-  const messages = opening(task, past, screen.own.folders);
+  const { care } = hooks;
+  const messages = opening(task, past, screen.own.about, care);
   const before = past.map(({ asked, answer }) => `They asked: ${asked}\nThe answer was: ${answer}`).join('\n');
   const log: string[] = [];
   const opened = new Map<string, number>();
@@ -284,7 +319,25 @@ async function work(
   /** Set when words alone may not do for the next turn. */
   let see = false;
   let acted = false;
-  const quick = instant(task, screen.rows());
+  /** Writes numbers on the screen as it is now. */
+  const number = (ok: boolean, said: string): Outcome => {
+    const numbers = numbered(screen);
+    hooks.numbers?.(numbers);
+    return { ok, text: said, steps: 0, numbers };
+  };
+  if (hooks.numbers && wantsNumbers(task)) {
+    const outcome = number(true, 'Say a number.');
+    return outcome.numbers?.length ? outcome : { ok: false, text: 'Nothing here can be numbered.', steps: 0 };
+  }
+  let quick = care === 'show' ? null : instant(task, screen.rows());
+  const shown = past.at(-1)?.numbers;
+  const picked = shown && care !== 'show' ? numberSaid(task) : undefined;
+  if (shown && picked !== undefined) {
+    const was = shown.find(({ n }) => n === picked);
+    const n = was && again(screen, was);
+    if (n === undefined) return number(false, was ? 'That one is gone. These are the numbers now.' : `There is no ${picked}.`);
+    quick = [{ saying: `Pressing ${picked}`, actions: [{ do: 'click', n }], said: 'Pressed.', unseen: true }];
+  }
   for (const [index, step] of (quick ?? []).entries()) {
     // What they say while this runs may change it, and then it needs thinking.
     await hooks.quiet?.();
@@ -293,9 +346,17 @@ async function work(
     const { actions } = step;
     const opens = actions[0]?.do === 'open' ? actions[0].name : undefined;
     const app = look.window?.app ?? '';
-    const unsafe = judge(actions, app, (n) => screen.label(n)).kind !== 'ok' || overwrites(actions, screen.rows(), (n) => screen.row(n), wrote);
+    const verdict = judge(actions, app, (n) => screen.label(n), look.window?.title);
+    const unsafe = verdict.kind === 'secret' || overwrites(actions, screen.rows(), (n) => screen.row(n), wrote);
     const anywhere = opens || actions.every((action) => action.do === 'folder');
     if (unsafe || (!anywhere && (isTerminal(app) || !look.window)) || isTerminal(step.gone ?? '')) break;
+    if (verdict.kind === 'ask' || care === 'all') {
+      const yes = verdict.kind === 'ask' ? await hooks.confirm(verdict.about, verdict.action) : await hooks.confirm(step.saying, actions[0]);
+      if (!yes) return { ok: true, text: 'I left it.', steps: 0 };
+    }
+    // The answer needed nothing from the screen.
+    if (actions.length === 0) return { ok: true, text: step.said, steps: 0 };
+    const before = new Set(look.windows.map(({ id }) => id));
     hooks.event?.({ type: 'step', saying: step.saying, actions, thinkMs: 0 });
     const from = performance.now();
     acted = true;
@@ -306,13 +367,15 @@ async function work(
     for (const action of actions) if (action.do === 'type') wrote.push(action.text);
     if (opens) opened.set(opens, 1);
     const unmoved = result.report === 'Nothing changed on the screen.' && step.unseen;
-    const shown = `${look.window?.app} ${look.window?.title}`.toLowerCase();
+    // Saving something new, for one, opens a window with a question in it.
+    const more = step.alone && look.windows.some(({ id }) => !before.has(id));
+    const now = `${look.window?.app} ${look.window?.title}`.toLowerCase();
     // A web page has a title of its own; an app has to be the one that was asked for.
     const left = step.gone?.toLowerCase();
-    const there = left ? !look.windows.some((each) => `${each.app} ${each.title}`.toLowerCase().includes(left)) : !opens || /[/.]/.test(opens) || shown.includes(opens.toLowerCase());
-    if ((result.report === 'Done.' || result.report === MADE || unmoved) && there) {
+    const there = left ? !look.windows.some((each) => `${each.app} ${each.title}`.toLowerCase().includes(left)) : !opens || /[/.]/.test(opens) || now.includes(opens.toLowerCase());
+    if ((result.report === 'Done.' || result.report === MADE || result.report === THERE || unmoved) && there && !more) {
       log.push(`${step.saying}: ${JSON.stringify(actions)} -> Done.`);
-      if (index === (quick?.length ?? 0) - 1) return { ok: true, text: step.said, steps: 0 };
+      if (index === (quick?.length ?? 0) - 1) return picked !== undefined ? number(true, step.said) : { ok: true, text: step.said, steps: 0 };
       continue;
     }
     // Not clearly right, so it is looked at properly.
@@ -330,11 +393,11 @@ async function work(
   /** Screens seen after each step, to notice going round in circles. */
   const seen = new Map<string, number>();
 
-  const tools = toolbox(Boolean(hooks.mark));
+  const tools = toolbox(Boolean(hooks.mark), care);
   /** The outcome once the screen backs it up; until then, what to tell the model. */
   const finished = async (said: string, steps: number): Promise<Outcome | string> => {
     hooks.event?.({ type: 'checking', said });
-    const check = await verify(task, before, log, said, look, ask, signal);
+    const check = await verify(task, before, log, said, look, screen, ask, signal);
     hooks.event?.({ type: 'checked', ...check });
     if (check.finished) return { ok: true, text: said, steps };
     if (++rejections > MAX_REJECTIONS) return { ok: false, text: `I could not confirm this is done: ${check.missing}`, steps };
@@ -347,10 +410,11 @@ async function work(
     if (hear(hooks.notes?.() ?? [])) ahead = undefined;
     const started = performance.now();
     // Only the newest screen is sent. The words before it stay the same, so the provider can reuse them.
-    const pictured = see || wantsPicture(task, look);
+    const wanted = see || wantsPicture(task, look);
     const began = await ahead?.catch(() => null);
     ahead = undefined;
-    const answer = began ?? (await ask([...messages, { role: 'user', content: show(look, pictured) }], tools, signal));
+    const picture = began ? look.picture : await pictureFor(wanted, look, screen, signal);
+    const answer = began ?? (await ask([...messages, { role: 'user', content: show(look, picture) }], tools, signal));
     const thinkMs = Math.round(performance.now() - started);
     // The answer was made before the person spoke up, so it is thought through again.
     if (hear(hooks.notes?.() ?? [])) continue;
@@ -377,7 +441,7 @@ async function work(
     }
     if (call.function.name === 'done') {
       // An answer to a question changes nothing, so there is nothing on the screen to check it against.
-      if (input.answered === true && said && !acted) return { ok: true, text: said, steps };
+      if (said && !acted && (input.answered === true || care === 'show')) return { ok: true, text: said, steps };
       look = await screen.look(signal);
       const end = await finished(said, steps);
       if (typeof end === 'object') return end;
@@ -399,18 +463,25 @@ async function work(
     }
 
     const actions = Array.isArray(input.actions) ? (input.actions as unknown[]).map(toAction) : [];
-    if (call.function.name !== 'act' || actions.length === 0 || actions.includes(null)) {
+    if (call.function.name !== 'act' || care === 'show' || actions.length === 0 || actions.includes(null)) {
       reply('That was not a valid act call. Check each action has what it needs.');
       continue;
     }
-    const plan = (actions as Action[]).map((action) => ((action.do === 'set' || action.do === 'type') && screen.own.rightPath ? { ...action, text: screen.own.rightPath(action.text) } : action));
-    if (!pictured && plan.some((action) => action.do === 'click' && action.n === undefined)) {
+    let plan = (actions as Action[]).map((action) => ((action.do === 'set' || action.do === 'type') && screen.own.rightPath ? { ...action, text: screen.own.rightPath(action.text) } : action));
+    if (!(wanted && look.picture) && plan.some((action) => action.do === 'click' && action.n === undefined)) {
       see = true;
       reply('Not run: x and y need a picture. Here it is.');
       continue;
     }
+    // A number is surer than a spot, and it says what would be pressed.
+    plan = plan.map((action) => {
+      if (action.do !== 'click' || action.x === undefined || action.y === undefined) return action;
+      const { x, y, ...rest } = action;
+      const n = screen.under(x, y);
+      return n === undefined ? action : { ...rest, n };
+    });
     const saying = typeof input.saying === 'string' ? input.saying : '';
-    const verdict = judge(plan, look.window?.app ?? '', (n) => screen.label(n));
+    const verdict = judge(plan, look.window?.app ?? '', (n) => screen.label(n), look.window?.title);
     if (verdict.kind === 'secret') {
       await hooks.question(`Please fill in ${verdict.about} yourself, then tell me to go on.`);
       log.push(`The person filled in ${verdict.about}.`);
@@ -427,8 +498,8 @@ async function work(
       reply('Not run: that would delete text the person already had there. Add below it, or use a new document. Only if they asked for it to be replaced, send this again.');
       continue;
     }
-    if (promised || lost || replaced || unsaved || verdict.kind === 'ask') {
-      const about = [promised, lost ? 'Replace the text that is already there' : '', replaced ? 'Replace the file that is already there' : '', unsaved ? 'Close it without saving what was written' : '', verdict.kind === 'ask' ? verdict.about : ''].filter(Boolean).join('. ');
+    if (promised || lost || replaced || unsaved || care === 'all' || verdict.kind === 'ask') {
+      const about = [promised, lost ? 'Replace the text that is already there' : '', replaced ? 'Replace the file that is already there' : '', unsaved ? 'Close it without saving what was written' : '', verdict.kind === 'ask' ? verdict.about : ''].filter(Boolean).join('. ') || saying || 'Do the next step';
       if (!(await hooks.confirm(about, verdict.kind === 'ask' ? verdict.action : plan.at(-1)))) {
         log.push(`The person refused: ${about}`);
         reply('The person said no. Do not try it another way. Finish the rest, or call give_up.');
@@ -507,7 +578,7 @@ async function work(
 }
 
 /** Requests about how something looks or where it is. */
-const LOOKS = /\b(show me|how do i|where|teach|explain|colou?rs?|red|green|blue|yellow|orange|pictures?|photos?|images?|draw|paint|chart|graph|video|looks?|see|screen|bold|font|bigger|smaller|left|right|top|bottom|circle|point)\b/i;
+const LOOKS = /\b(show me|how do i|where|teach|explain|colou?rs?|red|green|blue|yellow|orange|pictures?|photos?|images?|draw|paint|chart|graph|video|looks? like|can you see|do you see|screen|bold|font|bigger|smaller|left|right|top|bottom|circle|point)\b/i;
 /** With this many named things in the list, the list says what the picture would. */
 const ENOUGH = 8;
 
@@ -515,12 +586,12 @@ const ENOUGH = 8;
 const wantsPicture = (task: string, { tree, window, whole }: Look) =>
   whole === true || LOOKS.test(task) || (window !== null && (tree.match(/\[\d+\] [\w ]*"[^"]+"/g)?.length ?? 0) < ENOUGH);
 
-async function verify(task: string, before: string, log: string[], claim: string, look: Look, ask: Ask, signal?: AbortSignal) {
+async function verify(task: string, before: string, log: string[], claim: string, look: Look, screen: Screen, ask: Ask, signal?: AbortSignal) {
   const intro = `${before ? `Earlier in the conversation:\n${before}\n\n` : ''}Request: ${task}\n\nWhat was done:\n${log.join('\n') || 'Only looked at the screen.'}\n\nThe assistant now says: ${claim}`;
   const answer = await ask(
     [
       { role: 'system', content: CHECK },
-      { role: 'user', content: [{ type: 'text', text: intro }, ...show(look)] },
+      { role: 'user', content: [{ type: 'text', text: intro }, ...show(look, await pictureFor(true, look, screen, signal))] },
     ],
     [VERDICT],
     signal,
@@ -531,8 +602,7 @@ async function verify(task: string, before: string, log: string[], claim: string
   return { finished, missing: finished ? '' : missing || 'The screen does not show the result.' };
 }
 
-function show(look: Look, pictured = true): Part[] {
-  const picture = pictured ? look.picture : undefined;
+function show(look: Look, picture?: Picture): Part[] {
   const open = look.windows.map((w) => `${w.id === look.window?.id ? '* ' : '- '}${w.title || w.app} (${w.app})`);
   const size = picture ? ` Picture: ${picture.width}x${picture.height} pixels.` : '';
   const words = look.whole

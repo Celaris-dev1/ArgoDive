@@ -192,7 +192,7 @@ export async function start() {
     if (on) globalShortcut.register('Escape', () => session.escape());
   }
 
-  const view = (driver: Driver) => new Screen(driver, undefined, { pid: process.pid, aside, lighten, folders, rightPath: (text) => rightPath(text, at, existsSync), makeFolder: (path) => makeFolder(path, places, app.getPath('home')) });
+  const view = (driver: Driver) => new Screen(driver, undefined, { pid: process.pid, aside, lighten, about: folders, rightPath: (text) => rightPath(text, at, existsSync), makeFolder: (path) => makeFolder(path, places, app.getPath('home')) });
   const model = () =>
     connect(
       // The gateway picks the quickest AI itself; asking again is only for a connection that got lost.
@@ -284,7 +284,7 @@ export async function start() {
       if (!session.ahead()) return;
       const stop = new AbortController();
       head?.stop.abort();
-      head = { ...headStart(words, view(driver), model(), true, stop.signal, past), stop, at: Date.now() };
+      head = { ...headStart(words, view(driver), model(), { mark: true }, stop.signal, past), stop, at: Date.now() };
     }).catch(() => {});
   }
 

@@ -31,6 +31,9 @@ const tests: [name: string, tool: string, args: Record<string, unknown>][] = [
   ['one key to the front window', 'press_key', { key: 'end', scope: 'desktop' }],
   ['three keys to the front window', 'run_steps', { steps: [1, 2, 3].map(() => key({ scope: 'desktop' })) }],
   ['20 letters to the front window', 'type_text', { text: 'twenty letters here.', scope: 'desktop' }],
+  ['20 letters to the front window, no pause', 'type_text', { text: 'twenty letters here.', scope: 'desktop', delay_ms: 0 }],
+  ['20 letters, quietly', 'run_steps', steps([{ tool: 'type_text', args: { text: 'twenty letters here.' } }])],
+  ['20 letters, quietly, no pause', 'run_steps', steps([{ tool: 'type_text', args: { text: 'twenty letters here.', delay_ms: 0 } }])],
   ['20 letters, borrowed focus', 'run_steps', steps([{ tool: 'type_text', args: { text: 'twenty letters here.', ...front } }], { foreground_fallback: true })],
 ];
 for (const [name, tool, args] of tests) {

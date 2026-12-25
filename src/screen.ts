@@ -40,6 +40,7 @@ export interface Look {
   tree: string;
   /** The picture is of the whole screen, not of one window. */
   whole?: true;
+  /** Only there once it was asked for: taking it is most of what a look costs on Windows. */
   picture?: Picture;
 }
 
@@ -64,10 +65,14 @@ const NO_QUIET_KEYS = /ignored by this target's input pipeline/;
 const NO_DIRECT_TEXT = /does not implement ValuePattern/;
 const TEXT_AREA = /^(document|edit|text)\b/i;
 
+/** Windows lends a window the keyboard for one key in no time; elsewhere that takes most of a second each. */
+const BORROWS = process.platform === 'win32';
+
 interface Step {
   tool: string;
   args: Record<string, unknown>;
 }
+const isReal = (step: Step) => step.args.delivery_mode === REAL_KEYS.delivery_mode;
 
 /** Windows keeps a window that was put away far outside every screen. */
 const FAR_AWAY = -30_000;
@@ -90,6 +95,9 @@ const CLOSE = /^(?:alt\+f4|cmd\+q)$/i;
 const LOSES = /^(?:(?:ctrl|control|cmd)\+[axwzq]|alt\+f4|delete|del|backspace)$/i;
 /** How a browser lists the page itself on Windows, Linux and Mac, once it has something in it. */
 const PAGE = /^(\s*)- (?:\[\d+\] )?(?:document|web ?area|axwebarea)\b.*\n\1\s+- /im;
+
+/** A click in the picture this close to a numbered thing of a usual size means that thing. */
+const SNAP = { w: 420, h: 90 };
 
 const sleep = (ms: number, signal?: AbortSignal) =>
   new Promise<void>((resolve, reject) => {
@@ -116,12 +124,15 @@ export class Screen {
   /** Where the numbered things are on the screen, and how the picture maps onto it. */
   private frames = new Map<number, Rect>();
   private view: (Rect & { scale: number }) | null = null;
+  private seeing: { look: Look; done: Promise<void> } | null = null;
+  /** An app the person keeps private is showing. */
+  private covered = '';
 
   constructor(
     private readonly driver: Driver,
     /** Windows Dive must not use, such as the terminal it was started from. */
     private hidden: ReadonlySet<number> = new Set(),
-    readonly own: { /** Where the person keeps things, for the model. */ folders?: string; /** Corrects a guessed path. */ rightPath?: (text: string) => string; makeFolder?: (path: string) => Promise<string>; pid?: number; lighten?: Lighten; aside?: <T>(look: () => Promise<T>) => Promise<T> } = {},
+    readonly own: { /** What the model should always know: where the person keeps things, and what they asked to be kept in mind. */ about?: string; /** Apps Dive never looks at. */ isPrivate?: (app: string) => boolean; /** Corrects a guessed path. */ rightPath?: (text: string) => string; makeFolder?: (path: string) => Promise<string>; pid?: number; lighten?: Lighten; aside?: <T>(look: () => Promise<T>) => Promise<T> } = {},
   ) {}
 
   private async call(tool: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<DriverResult> {
@@ -141,8 +152,11 @@ export class Screen {
     const result = await this.call('list_windows', {}, signal);
     const rows = result.structuredContent?.windows;
     if (!Array.isArray(rows)) return [];
-    return (rows as Record<string, unknown>[])
-      .filter((row) => Number(row.layer ?? 0) === 0 && !this.hidden.has(Number(row.window_id)) && Number(row.pid) !== this.own.pid)
+    const isPrivate = (row: Record<string, unknown>) => this.own.isPrivate?.(`${row.app_name ?? ''} ${row.title ?? ''}`) ?? false;
+    const open = (rows as Record<string, unknown>[]).filter((row) => Number(row.layer ?? 0) === 0 && !this.hidden.has(Number(row.window_id)) && Number(row.pid) !== this.own.pid);
+    this.covered = String(open.find((row) => isPrivate(row) && row.is_on_screen !== false && !isAway(row.bounds))?.app_name ?? '');
+    return open
+      .filter((row) => !isPrivate(row))
       .sort(
         (a, b) =>
           Number(isAway(a.bounds)) - Number(isAway(b.bounds)) ||
@@ -164,11 +178,12 @@ export class Screen {
     if (this.whole) return this.lookWhole(windows, signal);
     this.current = windows.find((w) => w.id === this.current?.id) ?? windows[0] ?? null;
     if (!this.current) {
+      if (this.covered) throw new DriverError(`${this.covered} is private, so I don't look at it.`);
       this.snapshot = '';
       this.last = { windows, window: null, tree: '' };
       return this.last;
     }
-    const target = { pid: this.current.pid, max_elements: MAX_ELEMENTS, max_image_dimension: MAX_PICTURE_SIDE, tree_format: 'both' };
+    const target = { pid: this.current.pid, max_elements: MAX_ELEMENTS, tree_format: 'both', include_screenshot: false };
     let result: DriverResult;
     try {
       result = await this.call('get_window_state', { ...target, window_id: this.popup ?? this.current.id }, signal);
@@ -182,9 +197,34 @@ export class Screen {
     this.snapshot = typeof state.snapshot_id === 'string' ? state.snapshot_id : '';
     let tree = typeof state.tree_markdown === 'string' ? state.tree_markdown : resultText(result);
     if (tree.length > MAX_TREE_CHARS) tree = `${tree.slice(0, MAX_TREE_CHARS)}\n(list cut short)`;
-    this.last = { windows, window: this.current, tree, ...this.picture(result) };
+    this.last = { windows, window: this.current, tree };
     this.locate(state);
     return this.last;
+  }
+
+  /** Adds the picture to the newest look. The numbers in its list stay good. */
+  see(signal?: AbortSignal): Promise<void> {
+    const { last: look, current } = this;
+    if (!look || !current || look.picture || look.whole) return Promise.resolve();
+    if (this.seeing?.look === look) return this.seeing.done;
+    const take = async () => {
+      const args = { pid: current.pid, window_id: this.popup ?? current.id, include_accessibility_tree: false, max_image_dimension: MAX_PICTURE_SIDE };
+      const result = await this.call('get_window_state', args, signal);
+      look.picture = picture(result);
+      const box = rect(result.structuredContent?.window_bounds);
+      if (this.last === look) this.view = box && look.picture ? { ...box, scale: box.w / look.picture.width } : null;
+    };
+    // A window without a picture can still be used by its list.
+    const done = take().catch((error: unknown) => {
+      if (signal?.aborted || !(error instanceof DriverError)) throw error;
+    });
+    this.seeing = { look, done };
+    return done;
+  }
+
+  /** The picture of the newest look, made light to send. */
+  light(look: Look): Picture | undefined {
+    return look.picture && (this.own.lighten?.(look.picture) ?? look.picture);
   }
 
   /** Only which windows are open: much quicker, and enough to open something. */
@@ -202,31 +242,20 @@ export class Screen {
     // Dive's own bar and drawings step aside, so the picture shows what is under them.
     const result = await (this.own.aside ? this.own.aside(take) : take());
     this.snapshot = '';
-    this.last = { windows, window: null, tree: '', whole: true, ...this.picture(result) };
+    this.last = { windows, window: null, tree: '', whole: true, picture: picture(result) };
     this.frames.clear();
     const full = Number(result.structuredContent?.screen_width);
     this.view = this.last.picture && full > 0 ? { x: 0, y: 0, w: full, h: 0, scale: full / this.last.picture.width } : null;
     return this.last;
   }
 
-  private picture(result: DriverResult): { picture?: Picture } {
-    const image = result.content?.find((part) => part.type === 'image' && part.data);
-    const width = Number(result.structuredContent?.screenshot_width);
-    const height = Number(result.structuredContent?.screenshot_height);
-    if (!image?.data || !(width > 0) || !(height > 0)) return {};
-    const full = { mimeType: image.mimeType ?? 'image/png', data: image.data, width, height };
-    return { picture: this.own.lighten?.(full) ?? full };
-  }
-
-  /** The text of row `[n]` in the latest look. */
   private locate(state: Record<string, unknown>) {
     this.frames.clear();
     for (const row of Array.isArray(state.elements) ? (state.elements as Record<string, unknown>[]) : []) {
       const at = rect(row.frame);
       if (at && typeof row.element_index === 'number') this.frames.set(row.element_index, at);
     }
-    const box = rect(state.window_bounds);
-    this.view = box && this.last?.picture ? { ...box, scale: box.w / this.last.picture.width } : null;
+    this.view = null;
   }
 
   /** Everything with a number, so labels can keep clear of it. */
@@ -242,6 +271,20 @@ export class Screen {
     return { x: x + target.x * scale, y: y + target.y * scale, w: (target.w ?? 0) * scale, h: (target.h ?? 0) * scale };
   }
 
+  /** The numbered thing at a spot in the picture: the smallest one of a usual size. Its number is surer than the spot, and says what would be pressed. */
+  under(x: number, y: number): number | undefined {
+    const at = this.place({ x, y });
+    if (!at) return undefined;
+    let best: { n: number; size: number } | undefined;
+    for (const [n, box] of this.frames) {
+      const inside = at.x >= box.x && at.x <= box.x + box.w && at.y >= box.y && at.y <= box.y + box.h;
+      if (!inside || box.w > SNAP.w || box.h > SNAP.h || !NAMED.test(this.label(n))) continue;
+      if (!best || box.w * box.h < best.size) best = { n, size: box.w * box.h };
+    }
+    return best?.n;
+  }
+
+  /** The text of row `[n]` in the latest look. */
   label(n: number | undefined): string {
     if (n === undefined) return '';
     const mark = `[${n}] `;
@@ -262,6 +305,8 @@ export class Screen {
   /** Runs the actions in order, stops at the first that fails, then looks again. */
   async act(actions: readonly Action[], signal?: AbortSignal): Promise<{ report: string; look: Look; stuck: boolean }> {
     const before = this.last ?? (await this.look(signal));
+    // How it looked before, for things that change without a word changing. It is ready long before the model has answered.
+    if (actions.some((action) => !['open', 'folder', 'screen', 'see', 'wait'].includes(action.do))) await this.see(signal);
     const known = new Set(before.windows.map((w) => w.id));
     const notes: string[] = [];
     let steps: Step[] = [];
@@ -289,7 +334,9 @@ export class Screen {
       sent = batch;
       let ran = 0;
       while (ran < batch.length) {
-        const result = await this.run(batch.slice(ran), signal);
+        const left = batch.slice(ran);
+        const turn = left.findIndex((step) => isReal(step) !== isReal(left[0] as Step));
+        const result = await this.run(BORROWS || turn < 0 ? left : left.slice(0, turn), signal);
         const done = result.structuredContent?.steps;
         const rows = Array.isArray(done) ? (done as { ok?: boolean; message?: string; popup?: unknown }[]) : [];
         this.popup = findPopup(result.structuredContent) ?? null;
@@ -303,8 +350,8 @@ export class Screen {
         if (failed || result.isError || rows.length === 0) {
           stopped = true;
           notes.push(`${ran} of ${batch.length} actions worked, then: ${plain(failed?.message ?? resultText(result))}`);
+          return;
         }
-        return;
       }
     };
 
@@ -386,26 +433,37 @@ export class Screen {
     if (look.window && (page || !known.has(look.window.id))) look = await this.drawn(look, page, signal);
     if (actions.every((action) => action.do === 'see')) return { report: 'Here is the picture.', look, stuck: false };
     if (there) return { report: 'That window is already the one in use.', look, stuck: false };
-    if (same(before, look)) {
+    let still = await this.same(before, look, signal);
+    if (still) {
       await sleep(SETTLE_MS, signal);
       look = await this.look(signal);
+      still = await this.same(before, look, signal);
     }
-    if (same(before, look) && !stopped && sent.length > 0 && this.current && !this.needsFront.has(this.current.pid)) {
+    if (still && !stopped && sent.length > 0 && this.current && !this.needsFront.has(this.current.pid)) {
       this.needsFront.add(this.current.pid);
       // Typing that left no trace never arrived, so it is safe to send again. A click may have worked unseen.
       if (sent.every((step) => step.tool === 'type_text')) {
         await this.run(sent.map((step) => this.renew(step)), signal);
         look = await this.look(signal);
-        if (same(before, look)) {
+        still = await this.same(before, look, signal);
+        if (still) {
           await sleep(SETTLE_MS, signal);
           look = await this.look(signal);
+          still = await this.same(before, look, signal);
         }
       }
     }
     // A folder is made without anything having to show it.
-    const still = same(before, look) && !notes.includes(MADE);
+    if (notes.includes(MADE)) still = false;
     if (still) notes.push('Nothing changed on the screen.');
     return { report: notes.filter(Boolean).join(' ') || 'Done.', look, stuck: still || stopped };
+  }
+
+  /** Whether nothing at all changed. The list settles it when it differs; only otherwise are the pictures compared. */
+  private async same(a: Look, b: Look, signal?: AbortSignal): Promise<boolean> {
+    if (a.windows.length !== b.windows.length || a.window?.id !== b.window?.id || a.tree !== b.tree) return false;
+    await this.see(signal);
+    return a.picture?.data === b.picture?.data;
   }
 
   /** A new window shows up before its contents do; waits until two looks in a row agree, and a web page is really there. */
@@ -421,8 +479,16 @@ export class Screen {
     return latest;
   }
 
-  private run(steps: readonly Step[], signal?: AbortSignal): Promise<DriverResult> {
+  private async run(steps: readonly Step[], signal?: AbortSignal): Promise<DriverResult> {
     if (!this.current) throw new DriverError('No window is open.');
+    if (!BORROWS && steps.every(isReal)) {
+      // The window comes to the front once and stays, instead of once for every key.
+      const front = await this.toFront(signal).then(() => true, (error: unknown) => {
+        if (signal?.aborted || !(error instanceof DriverError)) throw error;
+        return false;
+      });
+      if (front) return this.driver.call('run_steps', { steps: steps.map(({ tool, args: { delivery_mode: _, ...args } }) => ({ tool, args: { ...args, scope: 'desktop' } })) }, signal);
+    }
     return this.driver.call(
       'run_steps',
       {
@@ -550,6 +616,8 @@ export class Screen {
 
   /** The window in use comes to the front first, or the picture would show whatever covers it. */
   private async showWhole(signal?: AbortSignal): Promise<void> {
+    await this.windows(signal);
+    if (this.covered) throw new DriverError(`${this.covered} is private and on the screen, so the whole screen cannot be shown.`);
     if (this.current && !this.whole)
       await this.call('bring_to_front', { pid: this.current.pid, window_id: this.current.id }, signal);
     this.whole = true;
@@ -576,7 +644,9 @@ export class Screen {
       // A browser that is already open shows the page in a window we know.
       const browser = web ? windows.find((w) => BROWSER.test(`${w.app} ${w.title}`)) : undefined;
       const turned = browser && (titles.get(browser.id) !== browser.title || (launched !== undefined && Date.now() - from > SAME_PAGE_MS));
-      const found = main(windows, known) ?? windows.find((w) => pid > 0 && w.pid === pid) ?? (turned ? browser : undefined);
+      // Some apps answer by showing the window they already had.
+      const had = !web && launched && Date.now() - from > SAME_PAGE_MS ? windows.find((w) => `${w.app} ${w.title}`.toLowerCase().includes(name.toLowerCase())) : undefined;
+      const found = main(windows, known) ?? windows.find((w) => pid > 0 && w.pid === pid) ?? (turned ? browser : undefined) ?? had;
       if (found) {
         this.use(found);
         return;
@@ -597,6 +667,7 @@ function needsNoLook(action: Action): boolean {
 }
 
 /** Some apps show their picture but do not say what is in it. */
+const NAMED = /^(?:push |toggle |radio |split )?(?:button|link|hyperlink|menu item|menuitem|tab|tab item|check ?box|radio|list item|ax(?:button|link|checkbox|radiobutton|menuitem))\b.*"[^"]+"/i;
 const NO_NUMBERS = 'This window gives no numbers. Point with x and y from the picture, or press keys.';
 const WAS_AWAY = 'That window had been put away. It is open again now; use the newest list.';
 const plain = (message: string) => (message.includes('has no rows') ? NO_NUMBERS : message);
@@ -619,8 +690,11 @@ function main(windows: Window[], known: ReadonlySet<number>): Window | undefined
   return windows.filter((w) => !known.has(w.id)).sort((a, b) => b.area - a.area)[0];
 }
 
-function same(a: Look, b: Look): boolean {
-  return a.windows.length === b.windows.length && a.window?.id === b.window?.id && a.tree === b.tree && a.picture?.data === b.picture?.data;
+function picture(result: DriverResult): Picture | undefined {
+  const image = result.content?.find((part) => part.type === 'image' && part.data);
+  const width = Number(result.structuredContent?.screenshot_width);
+  const height = Number(result.structuredContent?.screenshot_height);
+  return image?.data && width > 0 && height > 0 ? { mimeType: image.mimeType ?? 'image/png', data: image.data, width, height } : undefined;
 }
 
 function findPopup(value: unknown): number | undefined {

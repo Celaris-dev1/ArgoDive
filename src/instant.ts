@@ -12,6 +12,8 @@ export interface Step {
   said: string;
   /** It only worked when no window with this name is left. */
   gone?: string;
+  /** A window that comes up asks something, so this is not over yet. */
+  alone?: true;
   /** Nothing has to change on the screen for this to have worked. */
   unseen?: true;
 }
@@ -68,23 +70,31 @@ const SHORTCUTS: [RegExp, keys: string, said: string, unseen?: true][] = [
   [/^(?:go )?forward(?: (?:one|a) page)?$/, 'alt+right', 'Went forward.'],
   [/^(?:scroll|go|jump)(?: (?:all the way|down))* to the (?:very )?(?:bottom|end)(?: of the page)?$/, 'ctrl+end', 'At the end.', true],
   [/^(?:scroll|go|jump)(?: (?:all the way|back|up))* to the (?:very )?(?:top|start|beginning)(?: of the page)?$/, 'ctrl+home', 'At the top.', true],
+  [/^save(?: (?:it|this|that|(?:the |this )?(?:file|document|note|page|changes)))?$/, 'ctrl+s', 'Saved.'],
+  [/^(?:go )?(?:in(?:to)? )?full ?screen$|^(?:leave|exit) full ?screen$/, 'f11', 'Done.'],
   [/^zoom in$/, 'ctrl+plus', 'Zoomed in.'],
   [/^zoom out$/, 'ctrl+minus', 'Zoomed out.'],
 ];
+/** The same on a Mac. */
+const ON_MAC: Record<string, string> = {
+  'ctrl+y': 'cmd+shift+z', f5: 'cmd+r', f11: 'ctrl+cmd+f', 'alt+left': 'cmd+[', 'alt+right': 'cmd+]', 'alt+f4': 'cmd+q',
+  'ctrl+end': 'cmd+down', 'ctrl+home': 'cmd+up', 'ctrl+plus': 'cmd+=', 'ctrl+minus': 'cmd+-', 'ctrl+tab': 'ctrl+tab',
+};
+const native = (keys: string, mac: boolean) => (mac ? (ON_MAC[keys] ?? keys.replace(/^ctrl\+/, 'cmd+')) : keys);
 const KEYS: Record<string, string> = {
   enter: 'enter', return: 'enter', escape: 'escape', esc: 'escape', tab: 'tab', space: 'space', spacebar: 'space', backspace: 'backspace',
   delete: 'delete', home: 'home', end: 'end', 'page up': 'pageup', 'page down': 'pagedown', up: 'up', down: 'down', left: 'left', right: 'right',
-  'up arrow': 'up', 'down arrow': 'down', 'left arrow': 'left', 'right arrow': 'right', control: 'ctrl', ctrl: 'ctrl', shift: 'shift', alt: 'alt', windows: 'win',
+  'up arrow': 'up', 'down arrow': 'down', 'left arrow': 'left', 'right arrow': 'right', control: 'ctrl', ctrl: 'ctrl', shift: 'shift', alt: 'alt', windows: 'win', command: 'cmd', option: 'alt',
 };
 
 /** The steps of a request, or null when the AI should read it. `rows` are the parts of the window that is open now. */
-export function instant(request: string, rows: readonly { n: number; label: string }[]): Step[] | null {
+export function instant(request: string, rows: readonly { n: number; label: string }[], mac = process.platform === 'darwin'): Step[] | null {
   const text = clean(request);
   const folder = newFolder(text);
   if (folder) return [folder];
   if (!text || text.length > 120 || UNSURE.test(text)) return null;
   // "type salt and pepper" is one thing to type.
-  const whole = one(text, rows);
+  const whole = one(text, rows, mac);
   if (whole) return [whole];
   const parts = text.split(THEN);
   if (parts.length < 2 || parts.length > 4) return null;
@@ -93,7 +103,7 @@ export function instant(request: string, rows: readonly { n: number; label: stri
   for (const part of parts) {
     // In "open YouTube and search for cats" the search belongs to that site.
     const words = /^search(?: for)? (.+)$/i.exec(clean(part))?.[1];
-    const found = words && SEARCH[site] ? search(words, site) : one(clean(part), steps.length === 0 ? rows : []);
+    const found = words && SEARCH[site] ? search(words, site) : one(clean(part), steps.length === 0 ? rows : [], mac);
     if (!found) return null;
     if (words && SEARCH[site]) steps.pop();
     site = /^open (.+)$/i.exec(clean(part))?.[1]?.toLowerCase() ?? '';
@@ -106,15 +116,24 @@ export function instant(request: string, rows: readonly { n: number; label: stri
 export const elsewhere = (steps: readonly Step[] | null) => steps?.every(({ actions }) => actions.every(({ do: what }) => what === 'open' || what === 'folder')) ?? false;
 
 /** Whether these words are complete as they are, so nobody has to wait to see if more is coming. */
-export const complete = (request: string) => instant(request, [])?.every(({ actions }) => actions.every(({ do: what }) => what === 'keys' || what === 'scroll')) ?? false;
+export const complete = (request: string) => instant(request, [])?.every(({ actions, alone }) => !alone && actions.every(({ do: what }) => what === 'keys' || what === 'scroll')) ?? false;
 
 const clean = (words: string) => words.trim().replace(PLEASE, '').replace(/[\s.!?…]+$/, '').replace(THANKS, '').trim();
 
-function one(text: string, rows: readonly { n: number; label: string }[]): Step | null {
+function one(text: string, rows: readonly { n: number; label: string }[], mac: boolean): Step | null {
   const low = text.toLowerCase();
   for (const [pattern, keys, said, unseen] of SHORTCUTS) {
-    if (pattern.test(low)) return { saying: said.replace(/\.$/, ''), actions: [{ do: 'keys', keys }], said, ...(unseen ? { unseen } : {}) };
+    if (pattern.test(low)) return { saying: said.replace(/\.$/, ''), actions: [{ do: 'keys', keys: native(keys, mac) }], said, ...(unseen ? { unseen } : {}), ...(keys === 'ctrl+s' ? { alone: true } : {}) };
   }
+
+  if (/^(?:what(?:'s| is) the time|what time is it|tell me the time)(?: right)?$/.test(low)) return tell(new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }));
+  if (/^(?:what(?:'s| is) (?:the date|today's date)|what (?:day|date) is it)(?: today)?$/.test(low)) return tell(new Date().toLocaleDateString([], { weekday: 'long', month: 'long', day: 'numeric' }));
+
+  const found = /^find (.+) (?:on|in) (?:this|the) (?:page|document|file)$/i.exec(text)?.[1];
+  if (found) return { saying: `Finding ${found}`, actions: [{ do: 'keys', keys: native('ctrl+f', mac) }, { do: 'type', text: found }, { do: 'keys', keys: 'enter' }], said: `Here is ${found}.` };
+
+  const other = /^switch(?: back)? to(?: the)? ([\w+#.-]+(?: [\w+#-]+){0,3}?)(?: (?:app|window))?$/i.exec(text)?.[1];
+  if (other && !NOT_AN_APP.test(other)) return { saying: `Going to ${other}`, actions: [{ do: 'window', title: other }], said: `Here is ${title(other)}.` };
 
   const scroll = /^(?:scroll|go|move)(?: the page)? (up|down)(?: (a (?:bit|little)|a lot|more|(\w+) times?))?$/.exec(low) ?? (low === 'scroll' ? ['', 'down'] : null);
   if (scroll) {
@@ -127,7 +146,7 @@ function one(text: string, rows: readonly { n: number; label: string }[]): Step 
 
   const pressed = /^(?:press|hit)(?: the)? (.+?)(?: keys?)?(?: (once|twice|(\w+) times))?$/.exec(low);
   if (pressed) {
-    const names = (pressed[1] as string).split(/\s*(?:\+|\bplus\b|\band\b)\s*|(?<=\b(?:control|ctrl|shift|alt|windows)) /);
+    const names = (pressed[1] as string).split(/\s*(?:\+|\bplus\b|\band\b)\s*|(?<=\b(?:control|ctrl|shift|alt|windows|command|option)) /);
     const keys = names.map((name) => KEYS[name] ?? (/^(?:[a-z0-9]|f\d{1,2})$/.test(name) ? name : ''));
     const times = pressed[2] === 'twice' ? 2 : pressed[3] ? count(pressed[3]) : 1;
     if (!times || times > 20 || keys.includes('')) return button(text.replace(/^\w+(?: the)? /, ''), rows, 1);
@@ -152,7 +171,7 @@ function one(text: string, rows: readonly { n: number; label: string }[]): Step 
 
   const shut = /^(?:close|quit|exit)(?: the| down)? ([\w+#.-]+(?: [\w+#-]+)?)(?: (?:app|program|window))?$/i.exec(text)?.[1];
   if (shut && !NOT_AN_APP.test(shut) && !/^(?:everything|all|app|program|down)\b/i.test(shut))
-    return { saying: `Closing ${shut}`, actions: [{ do: 'window', title: shut }, { do: 'keys', keys: 'alt+f4' }], said: `${title(shut)} is closed.`, gone: shut };
+    return { saying: `Closing ${shut}`, actions: [{ do: 'window', title: shut }, { do: 'keys', keys: native('alt+f4', mac) }], said: `${title(shut)} is closed.`, gone: shut };
 
   const name = /^(?:open|start|launch|go to|visit)(?: up)?(?: the)? ([\w+#./:-]+(?: [\w+#-]+)?)(?: (?:app|website))?$/i.exec(text)?.[1];
   if (name) {
@@ -182,6 +201,8 @@ function button(words: string, rows: readonly { n: number; label: string }[], ti
   const action: Action = { do: 'click', n: only.n, ...(times > 1 ? { count: times } : {}), ...(right ? { button: 'right' as const } : {}) };
   return { saying: `Clicking ${words}`, actions: [action], said: 'Clicked.' };
 }
+
+const tell = (said: string): Step => ({ saying: 'Answering', actions: [], said });
 
 function search(words: string, place: string): Step {
   const site = SEARCH[place] ?? (SEARCH.google as string);

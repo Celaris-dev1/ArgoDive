@@ -8,7 +8,7 @@ const rows = [
   { n: 4, label: 'MenuItem "&Format" [id=4]' },
   { n: 5, label: 'Text "Total" [id=5]' },
 ];
-const does = (words: string) => instant(words, rows)?.flatMap((step) => step.actions) ?? null;
+const does = (words: string) => instant(words, rows, false)?.flatMap((step) => step.actions) ?? null;
 
 test('clear requests are understood at once', () => {
   expect(does('Scroll down.')).toEqual([{ do: 'scroll', direction: 'down', amount: 5 }]);
@@ -20,6 +20,9 @@ test('clear requests are understood at once', () => {
   expect(does('Hey Dive, click the format menu')).toEqual([{ do: 'click', n: 4 }]);
   expect(does('Type salt and pepper')).toEqual([{ do: 'type', text: 'salt and pepper' }]);
   expect(does('Open the calculator')).toEqual([{ do: 'open', name: 'calculator' }]);
+  expect(does('save it')).toEqual([{ do: 'keys', keys: 'ctrl+s' }]);
+  expect(does('find total on this page')).toEqual([{ do: 'keys', keys: 'ctrl+f' }, { do: 'type', text: 'total' }, { do: 'keys', keys: 'enter' }]);
+  expect(does('switch to Google Chrome')).toEqual([{ do: 'window', title: 'Google Chrome' }]);
   expect(does('open youtube')).toEqual([{ do: 'open', name: 'https://www.youtube.com' }]);
   expect(does('Open YouTube and search for jollof rice')).toEqual([{ do: 'open', name: 'https://www.youtube.com/results?search_query=jollof%20rice' }]);
   expect(does('Search Wikipedia for Lagos')).toEqual([{ do: 'open', name: 'https://www.wikipedia.org/search-redirect.php?search=Lagos' }]);
@@ -36,7 +39,6 @@ test('anything unclear is left to the AI', () => {
     'open the last file',
     'scroll down until you see the price',
     "don't save it",
-    'save it', // may ask for a name
     'search for the invoice',
     'type my address',
     'type the password',
@@ -56,5 +58,17 @@ test('only requests that can not go on need no wait for more words', () => {
   expect(complete('Copy that.')).toBe(true);
   expect(complete('Open YouTube')).toBe(false);
   expect(complete('Type hello')).toBe(false);
+  // "Save it as plan.txt" may still be coming.
+  expect(complete('Save it')).toBe(false);
   expect(complete('Work out 18 times 24')).toBe(false);
+});
+
+test('a Mac gets its own keys', () => {
+  const keys = (words: string) => instant(words, [], true)?.[0]?.actions.map((action) => (action.do === 'keys' ? action.keys : action.do));
+  expect(['copy', 'redo', 'refresh', 'go back', 'next tab', 'press command shift n'].map(keys)).toEqual([['cmd+c'], ['cmd+shift+z'], ['cmd+r'], ['cmd+['], ['ctrl+tab'], ['cmd+shift+n']]);
+  expect(keys('close Safari')).toEqual(['window', 'cmd+q']);
+});
+
+test('the time needs no AI', () => {
+  expect(instant('What time is it?', [])?.[0]).toMatchObject({ actions: [], said: expect.stringMatching(/\d/) });
 });

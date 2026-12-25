@@ -11,12 +11,13 @@ export function fakeComputer({ document = false, rich = false } = {}) {
       if (tool === 'list_windows')
         return { structuredContent: { windows: [row(1, 'Note'), ...(state.front === 1 && !state.chat ? [] : [row(state.front === 1 ? 0 : 9, 'Chat')]), ...(state.extraWindow ? [row(2, 'Saved')] : [])] } };
       if (tool === 'get_window_state') {
-        state.looks += 1;
+        // The picture alone is not another look at the list.
+        if (args.include_accessibility_tree !== false) state.looks += 1;
         const tree =
           args.window_id === 2
             ? '- [0] push button "OK"'
             : `- [0] ${document ? 'Document' : 'text'} "" value="${state.value}"\n- [1] push button "Save"\n- [2] push button "Send"\n- [3] text "Password"${rich ? Array.from({ length: 8 }, (_, i) => `\n- [${i + 4}] button "Tool ${i}"`).join('') : ''}`;
-        return { content: [{ type: 'image', mimeType: 'image/png', data: 'AAAA' }], structuredContent: { screenshot_width: 100, screenshot_height: 80, snapshot_id: `s${String(state.looks).padStart(8, '0')}`, tree_markdown: tree, elements: [{ element_index: 1, frame: { x: 10, y: 60, w: 80, h: 30 } }] } };
+        return { content: [{ type: 'image', mimeType: 'image/png', data: 'AAAA' }], structuredContent: { screenshot_width: 100, screenshot_height: 80, snapshot_id: `s${String(state.looks).padStart(8, '0')}`, tree_markdown: tree, window_bounds: { x: 0, y: 0, w: 100, h: 80 }, elements: [{ element_index: 1, frame: { x: 10, y: 60, w: 80, h: 30 } }, { element_index: 2, frame: { x: 110, y: 60, w: 80, h: 30 } }] } };
       }
       if (tool === 'bring_to_front') state.away = false;
       if (tool === 'run_steps') {
@@ -28,7 +29,7 @@ export function fakeComputer({ document = false, rich = false } = {}) {
           if (state.likeNotepad && refusal) return { isError: true, structuredContent: { steps: [...done, { ok: false, message: refusal }] } };
           done.push({ ok: true });
           if (step.tool === 'set_value') state.value = String(step.args.value);
-          if (step.tool === 'type_text' && (!state.ignoresQuietTyping || args.delivery_mode === 'foreground'))
+          if (step.tool === 'type_text' && (!state.ignoresQuietTyping || args.delivery_mode === 'foreground' || step.args.scope === 'desktop'))
             state.value += String(step.args.text);
           if (step.tool === 'click' && String(step.args.element_token).endsWith(':1')) {
             state.saved = true;

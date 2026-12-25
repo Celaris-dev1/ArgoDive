@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { dive, headStart, toAction } from '../src/engine.ts';
 import type { Ask, Message } from '../src/model.ts';
-import { overwrites, replaces } from '../src/safety.ts';
+import { judge, overwrites, replaces } from '../src/safety.ts';
 import { Screen } from '../src/screen.ts';
 import { fakeComputer } from './fakes.ts';
 
@@ -152,7 +152,7 @@ describe('dive', () => {
       const pc = fakeComputer();
       const model = script(act({ do: 'set', n: 0, text: 'hi' }), ['done', { text: 'Written.' }], yes);
       const screen = new Screen(pc.driver);
-      const head = headStart(heard, screen, model.ask, false, new AbortController().signal);
+      const head = headStart(heard, screen, model.ask, { mark: false }, new AbortController().signal);
       await head.first;
       const looks = pc.state.looks;
       const outcome = await dive(said, screen, model.ask, people(), undefined, [], head);
@@ -263,7 +263,7 @@ describe('dive', () => {
     const pc = fakeComputer();
     pc.state.ignoresQuietTyping = true;
     const model = script(act({ do: 'type', n: 0, text: 'hello' }), ['give_up', { text: 'x' }]);
-    await dive('type hello', new Screen(pc.driver), model.ask, people());
+    await dive('write hello', new Screen(pc.driver), model.ask, people());
     expect(pc.state.value).toBe('hello');
     expect(pc.ran()).toBe(2);
   });
@@ -374,4 +374,77 @@ test('ctrl+a in the address bar is not about the page under it', () => {
   expect(overwrites(actions, [page, bar], (n) => (n === 4 ? bar : page), [])).toBe(false);
   expect(overwrites([{ do: 'click', n: 5 }, ...actions.slice(1)], [page, bar], () => page, [])).toBe(true);
   expect(overwrites(actions.slice(1), [page, bar], () => bar, [])).toBe(true);
+});
+
+test('a spot in the picture on a button is that button, with its rules', async () => {
+  const pc = fakeComputer();
+  const person = people(false);
+  // [1] "Save" is drawn at 10, 60 on a screen as big as its picture.
+  await dive('look', new Screen(pc.driver), script(act({ do: 'click', x: 40, y: 70 }), ['give_up', { text: 'x' }]).ask, person);
+  expect(pc.state.saved).toBe(true);
+  await dive('look', new Screen(fakeComputer().driver), script(act({ do: 'click', x: 120, y: 70 }), ['give_up', { text: 'x' }]).ask, person);
+  expect(person.asked).toEqual(['Press "Send"']);
+});
+
+test('the picture is only taken when it is needed, and what is unchanged is still noticed', async () => {
+  const pc = fakeComputer({ rich: true });
+  const model = script(act({ do: 'scroll', direction: 'down' }), ['give_up', { text: 'x' }]);
+  await dive('write hi', new Screen(pc.driver), model.ask, people());
+  expect(JSON.stringify(model.seen[0])).not.toContain('image_url');
+  expect(JSON.stringify(model.seen[1])).toContain('Nothing changed on the screen.');
+  expect(pc.calls.filter(({ tool, args }) => tool === 'get_window_state' && args.include_accessibility_tree !== false).every(({ args }) => args.include_screenshot === false)).toBe(true);
+});
+
+test('numbers on the screen can be said, and a stale one presses nothing', async () => {
+  const pc = fakeComputer();
+  const none = script();
+  const drawn: number[] = [];
+  const person = { ...people(), numbers: (items: unknown[]) => void drawn.push(items.length) };
+  const first = await dive('show numbers', new Screen(pc.driver), none.ask, person);
+  expect(first).toMatchObject({ ok: true, text: 'Say a number.' });
+  expect(first.numbers?.map(({ n, label }) => [n, label])).toEqual([[1, 'push button "Save"'], [2, 'push button "Send"']]);
+  const past = [{ asked: 'show numbers', did: '', answer: '', numbers: first.numbers }];
+  expect(await dive('click one', new Screen(pc.driver), none.ask, person, undefined, past)).toMatchObject({ ok: true, text: 'Pressed.' });
+  expect(pc.state.saved).toBe(true);
+  // "Send" keeps its rule, and what is no longer there is not guessed at.
+  await dive('2', new Screen(fakeComputer().driver), none.ask, person, undefined, past);
+  expect(person.asked).toEqual(['Press "Send"']);
+  const gone = past.map((turn) => ({ ...turn, numbers: [{ n: 1, label: 'push button "Old"', at: { x: 0, y: 0, w: 9, h: 9 } }] }));
+  expect(await dive('press 1', new Screen(fakeComputer().driver), none.ask, person, undefined, gone)).toMatchObject({ ok: false, text: 'That one is gone. These are the numbers now.' });
+  expect(none.seen.length).toBe(0);
+  expect(drawn.length).toBe(4);
+});
+
+test('asks before every step, or only shows, when the person wants that', async () => {
+  const all = fakeComputer();
+  const person = { ...people(false), care: 'all' as const };
+  await dive('write hi', new Screen(all.driver), script(act({ do: 'set', n: 0, text: 'hi' }), ['give_up', { text: 'x' }]).ask, person);
+  await dive('click save', new Screen(all.driver), script().ask, person);
+  expect(person.asked).toEqual(['working', 'Clicking save']);
+  expect(all.ran()).toBe(0);
+  const show = fakeComputer();
+  const model = script(act({ do: 'click', n: 1 }), ['done', { text: 'Press Save.' }]);
+  expect(await dive('click save', new Screen(show.driver), model.ask, { ...people(), care: 'show' })).toMatchObject({ ok: true, text: 'Press Save.' });
+  expect(show.ran()).toBe(0);
+});
+
+test('a private app is never looked at', async () => {
+  const pc = fakeComputer();
+  const screen = new Screen(pc.driver, undefined, { isPrivate: (app) => /notes/i.test(app) });
+  await expect(dive('what does it say?', screen, script().ask, people())).rejects.toThrow('Notes is private');
+  expect(pc.calls.some(({ tool }) => tool === 'get_window_state')).toBe(false);
+  await expect(screen.act([{ do: 'open', name: 'x' }])).rejects.toThrow('private');
+});
+
+test('putting letters right in the person\'s own text is not losing it', () => {
+  const doc = (value: string) => ({ label: `Document "" value="${value}"`, height: 300 });
+  const lost = (from: string, to: string) => overwrites([{ do: 'set', n: 0, text: to }], [doc(from)], () => doc(from), []);
+  expect(lost('We recieve the parcel tommorow.', 'We receive the parcel tomorrow.')).toBe(false);
+  expect(lost('We recieve the parcel tommorow.\\nCall Ada', 'We receive the parcel tomorrow.')).toBe(true);
+  expect(lost('We receive the parcel tomorrow.', 'Thanks!')).toBe(true);
+});
+
+test('keys that send are asked about', () => {
+  const asks = (keys: string, app: string, title = '') => judge([{ do: 'keys', keys }], app, () => '', title).kind;
+  expect([asks('ctrl+enter', 'Outlook'), asks('enter', 'Slack'), asks('enter', 'chrome.exe', '(2) WhatsApp - Google Chrome'), asks('enter', 'Notepad')]).toEqual(['ask', 'ask', 'ask', 'ok']);
 });

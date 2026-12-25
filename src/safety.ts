@@ -15,7 +15,12 @@ export const isTerminal = (app: string) => TERMINAL.test(app);
 
 export type Verdict = { kind: 'ok' } | { kind: 'ask'; about: string; action: Action } | { kind: 'secret'; about: string };
 
-export function judge(actions: readonly Action[], app: string, label: (n: number | undefined) => string): Verdict {
+/** Where enter sends what was written. */
+const CHAT = /\b(whatsapp|messenger|slack|discord|telegram|signal|microsoft teams|messages)\b/i;
+const SENDS = /^(?:ctrl|control|cmd)\+(?:enter|return)$/i;
+
+export function judge(actions: readonly Action[], app: string, label: (n: number | undefined) => string, title = ''): Verdict {
+  const chat = CHAT.test(app) || CHAT.test(title);
   for (const action of actions) {
     if ((action.do === 'type' || action.do === 'set') && SECRET.test(label(action.n)))
       return { kind: 'secret', about: short(label(action.n)) };
@@ -23,6 +28,10 @@ export function judge(actions: readonly Action[], app: string, label: (n: number
   for (const action of actions) {
     if (action.do === 'click' && RISKY.test(name(label(action.n)))) return { kind: 'ask', about: `Press ${short(label(action.n))}`, action };
     if (action.do === 'menu' && RISKY.test(action.path.join(' '))) return { kind: 'ask', about: `Use the menu ${action.path.join(' > ')}`, action };
+    if (action.do === 'keys') {
+      const keys = action.keys.replace(/\s/g, '');
+      if (SENDS.test(keys) || (chat && /^(?:enter|return)$/i.test(keys))) return { kind: 'ask', about: `Press ${action.keys}, which can send what is written`, action };
+    }
     if (action.do === 'type' && TERMINAL.test(app)) return { kind: 'ask', about: `Type in ${app}: ${action.text}`, action };
   }
   return { kind: 'ok' };
@@ -53,6 +62,20 @@ const TALL = 80;
 const WIPES = /^(delete|del|backspace|(ctrl|control|cmd)\+[vx])$/i;
 const flat = (words: string) => words.replace(/\s+/g, ' ').trim();
 
+const lines = (words: string) => words.split(/\\[nr]|[\r\n]/).map(flat).filter(Boolean);
+/** Whether one line is the other with a few letters or words put right, which loses nothing. */
+function alike(a: string, b: string): boolean {
+  const pairs = (words: string) => Array.from({ length: Math.max(words.length - 1, 0) }, (_, i) => words.toLowerCase().slice(i, i + 2));
+  const left = pairs(b);
+  const all = pairs(a);
+  const both = all.filter((pair) => {
+    const at = left.indexOf(pair);
+    if (at >= 0) left.splice(at, 1);
+    return at >= 0;
+  }).length;
+  return (2 * both) / (all.length + b.length - 1 || 1) >= 0.6;
+}
+
 /** Whether this would lose writing that is not Dive's own. `mine` is everything Dive has typed in this conversation. */
 export function overwrites(
   actions: readonly Action[],
@@ -67,7 +90,8 @@ export function overwrites(
     // A document that does not say what is in it may hold anything.
     if (value === undefined) return document || label.includes('value="');
     const kept = [...mine, written].map(flat);
-    return value.split(/\\[nr]|[\r\n]/).map(flat).some((line) => line !== '' && !kept.some((text) => text.includes(line)));
+    const now = lines(written);
+    return lines(value).some((line) => !kept.some((text) => text.includes(line)) && !now.some((each) => alike(line, each)));
   };
   const all = actions.findIndex((action) => action.do === 'keys' && /^(ctrl|control|cmd)\+a$/i.test(action.keys.replace(/\s/g, '')));
   const after = all < 0 ? [] : actions.slice(all + 1);
