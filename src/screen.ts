@@ -669,7 +669,11 @@ export class Screen {
     if (!box) return (await written()) > before ? SAVED : 'No save window came up. The document may already have a place, and was saved there.';
     // It is on the screen a moment before it takes any keys.
     await sleep(150, signal);
-    if (box !== document) {
+    if (mac) {
+      // It has the keyboard as soon as it slides out, and cannot be brought forward by itself.
+      const [front] = await this.windows(signal);
+      if (front && front.pid !== document.pid && front.app !== PANELS) throw new DriverError('Another window is in front.');
+    } else {
       this.use(box);
       await this.toFront(signal);
     }
