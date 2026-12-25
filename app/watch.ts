@@ -24,6 +24,7 @@ export function watcher(here: string, place: (at: Rect) => Rect): Watch {
     });
     const page = new BrowserWindow({ show: false, webPreferences: { preload: join(here, 'preload.cjs'), session: own, backgroundThrottling: false } });
     const { webContents } = page;
+    if (process.env.DIVE_DEBUG) webContents.on('console-message', ({ message }) => console.log(message));
     let count = 0;
     let end: (error?: unknown) => void = () => {};
     const over = new Promise<void>((resolve, reject) => (end = (error) => (error === undefined ? resolve() : reject(error as Error))));

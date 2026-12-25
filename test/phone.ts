@@ -246,9 +246,19 @@ async function sayIt(bar: Page) {
 async function speak(words: string) {
   await Bun.spawn(['pico2wave', '-l', 'en-US', '-w', 'said.wav', words]).exited;
   const wav = Buffer.from(await Bun.file('said.wav').arrayBuffer());
-  const rate = wav.readUInt32LE(24);
+  // The virtual microphone works at this rate.
+  const rate = 44_100;
+  const [given, points] = [wav.readUInt32LE(24), (wav.length - 44) >> 1];
+  const point = (i: number) => (i < points ? wav.readInt16LE(44 + i * 2) : 0);
+  const voice = Buffer.alloc(Math.floor((points / given) * rate) * 2);
+  for (let i = 0; i < voice.length / 2; i++) {
+    const at = (i * given) / rate;
+    const [before, part] = [Math.floor(at), at % 1];
+    voice.writeInt16LE(Math.round(point(before) * (1 - part) + point(before + 1) * part), i * 2);
+  }
+  console.log(`said "${words}": ${(points / given).toFixed(1)} s`);
   // Some silence before and after it, as there always is.
-  const sound = Buffer.concat([Buffer.alloc(rate), wav.subarray(44), Buffer.alloc(rate * 4)]);
+  const sound = Buffer.concat([Buffer.alloc(rate), voice, Buffer.alloc(rate * 4)]);
   const number = (value: number) => {
     const bytes: number[] = [];
     for (; value > 127; value = Math.floor(value / 128)) bytes.push((value % 128) | 128);

@@ -62,6 +62,7 @@ export async function follow(thing: Watched, within: Watched, clock: Clock, star
     const late = now - (timestamp / 1000 - clock.ran + clock.at - performance.timeOrigin);
     // Not every computer says when it was.
     const taken = now - (late > 0 && late < LATEST_MS ? late : 16);
+    if (Math.random() < 0.02) console.log('LATE', Math.round(late), 'apart', Math.round(apart));
     if (now - came < LATEST_MS) apart = apart * 0.8 + (now - came) * 0.2;
     came = now;
     const area = { x: within.x * displayWidth, y: within.y * displayHeight, w: within.w * displayWidth, h: within.h * displayHeight };
