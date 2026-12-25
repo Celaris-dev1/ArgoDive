@@ -278,15 +278,16 @@ async function speak(words: string) {
   });
   stream.resume();
   const part = Math.round(rate * 0.03) * 2;
+  const from = performance.now();
   for (let i = 0; i * part < sound.length && !stream.destroyed; i++) {
     const packet = Buffer.concat([format, field(3, sound.subarray(i * part, (i + 1) * part))]);
     const head = Buffer.alloc(5);
     head.writeUInt32BE(packet.length, 1);
-    // It takes them at the pace of a microphone, and waits for one to be on.
-    if (!stream.write(Buffer.concat([head, packet]))) await Promise.race([new Promise((resolve) => stream.once('drain', resolve)), over]);
+    stream.write(Buffer.concat([head, packet]));
+    await sleep(Math.max(0, from + (i + 1) * 30 - performance.now()));
   }
   // What it has not played yet is lost when this ends.
-  await Promise.race([over, sleep((sound.length / 2 / rate) * 1_000 + 500)]);
+  await Promise.race([over, sleep(1_000)]);
   stream.end();
   await Promise.race([over, sleep(3_000)]);
   line.close();

@@ -62,9 +62,10 @@ async function run(): Promise<string> {
       const [cx, cy] = [(inner.x - outer.x + inner.width / 2) * scale, (inner.y - outer.y + inner.height / 3) * scale];
       const side = 38 * scale;
       if (process.env.DIVE_DEBUG) console.log(JSON.stringify({ outer, inner, box, picture: [look.picture.width, look.picture.height] }));
+      const following = new Promise<number>((resolve) => ipcMain.once('sight-started', () => resolve(performance.now())));
       const done = screen.act([{ do: 'follow', x: cx - side / 2, y: cy - side / 2, w: side, h: side, clicks: 0, seconds, ...more }]);
-      const began = performance.now();
-      await Promise.race([sleep(1500), done]);
+      const began = (await Promise.race([following, done.then(() => 0)])) || performance.now();
+      await sleep(500);
       if (process.platform === 'darwin') await shoot(`play-${game}`);
       // Once Dive has let go of it, there is nothing left to measure.
       page.webContents.send('go', seconds * 1000 - (performance.now() - began));

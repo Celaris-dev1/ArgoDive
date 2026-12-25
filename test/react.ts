@@ -36,10 +36,13 @@ async function run(): Promise<string> {
     const { picture } = look;
     if (!picture) throw new Error('There is no picture of the window.');
     const { width, height } = picture;
+    const watching = new Promise((resolve) => ipcMain.once('sight-started', resolve));
     const done = screen.act([{ do: 'react', x: width * 0.3, y: height * 0.4, w: width * 0.3, h: height * 0.3, keys: 'space', times: TIMES, seconds: 40 }]);
     let over = false;
     void done.finally(() => (over = true)).catch(() => {});
-    await sleep(2500);
+    // A computer that has only just started takes a while to get there.
+    await Promise.race([watching, done]);
+    await sleep(500);
     if (process.platform === 'darwin') await shoot('react');
     // Not in step with anything, so it cannot be guessed.
     for (let i = 0; i < TIMES && !over; i++) {

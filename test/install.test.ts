@@ -21,7 +21,8 @@ test('a download that breaks off carries on where it stopped', async () => {
         const part = from ? bytes.slice(Number(from)) : bytes.slice(0, 20_000);
         socket.write(`HTTP/1.1 ${from ? '206 Partial Content' : '200 OK'}\r\ncontent-length: ${bytes.length - Number(from ?? 0)}\r\n\r\n`);
         socket.write(part);
-        socket.end();
+        // What was sent gets a moment to arrive, as it does on a real line.
+        setTimeout(() => socket.end(), 50);
       },
     },
   });
