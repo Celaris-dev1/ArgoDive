@@ -11,6 +11,7 @@ import type { Head } from '../src/engine.ts';
 import { keeping } from '../src/folders.ts';
 import { memory } from '../src/habits.ts';
 import type { Habits, Memory } from '../src/habits.ts';
+import type { Pixels } from '../src/aim.ts';
 import { hands } from '../src/hands.ts';
 import { ensureDriver } from '../src/install.ts';
 import { complete } from '../src/instant.ts';
@@ -60,6 +61,10 @@ const home = process.env.DIVE_HOME || join(homedir(), '.argo-dive');
 function lighten(full: Picture): Picture {
   const data = nativeImage.createFromBuffer(Buffer.from(full.data, 'base64')).toJPEG(80).toString('base64');
   return data && data.length < full.data.length ? { ...full, mimeType: 'image/jpeg', data } : full;
+}
+function pixels(full: Picture): Pixels {
+  const image = nativeImage.createFromBuffer(Buffer.from(full.data, 'base64'));
+  return { ...image.getSize(), data: image.toBitmap() };
 }
 const HABITS = join(home, 'habits.json');
 function loadHabits(): Memory {
@@ -226,7 +231,7 @@ export async function start() {
   const watch = watcher(here, toLayout);
   const kept = keeping({ desktop: app.getPath('desktop'), documents: app.getPath('documents'), downloads: app.getPath('downloads') }, app.getPath('home'));
   const needsFront = new Set<string>();
-  const view = (driver: Driver) => new Screen(driver, undefined, { needsFront, hands, pid: process.pid, aside, lighten, isPrivate, ...kept, watch: (...what) => aside(() => watch(...what)), about: settings.notes ? `${kept.about}\nThe person asked you to always keep this in mind: ${settings.notes}` : kept.about });
+  const view = (driver: Driver) => new Screen(driver, undefined, { needsFront, hands, pid: process.pid, aside, lighten, pixels, isPrivate, ...kept, watch: (...what) => aside(() => watch(...what)), about: settings.notes ? `${kept.about}\nThe person asked you to always keep this in mind: ${settings.notes}` : kept.about });
   const isPrivate = (name: string) => {
     const app = name.toLowerCase();
     return settings.hidden.toLowerCase().split(',').some((each) => each.trim() !== '' && app.includes(each.trim()));

@@ -66,7 +66,11 @@ export interface Turn {
   numbers?: Numbered[];
 }
 
-const MAX_STEPS = 40;
+const MAX_STEPS = 400;
+/** This many of the newest steps are kept word for word in long work. */
+const RECENT = 20;
+/** After doing exactly the same this often in a row, that is pointed out. */
+const MAX_SAME = 5;
 /** How often a "done" that the screen does not back up is sent back before the person is told. */
 const MAX_REJECTIONS = 2;
 /** The same step is tried this often without effect before it is no longer run. */
@@ -120,6 +124,7 @@ const ACT: Tool = {
       properties: {
         saying: { type: 'string', description: 'What you are doing, in at most 8 words.' },
         finish: { type: 'string', description: 'Only when these actions complete the whole request: what to tell the person, in at most 8 words.' },
+        notes: { type: 'string', description: 'Only for long work and games: what is done, what you found out and what is left, short. It replaces your last notes. Older steps are forgotten, notes are not.' },
         confirm: { type: 'string', description: "Only before something that can't be undone: what the person must agree to." },
         actions: {
           type: 'array',
@@ -132,7 +137,7 @@ const ACT: Tool = {
                 type: 'string',
                 enum: ['click', 'type', 'set', 'keys', 'menu', 'scroll', 'open', 'window', 'folder', 'save', 'react', 'follow', 'hold', 'screen', 'see', 'wait'],
                 description:
-                  'type: add text where the cursor is, or in n. set: replace all text in n; for fields, not for documents that already hold text. keys: press keys such as enter or ctrl+l. menu: run an item of the menu bar by its path. open: start an app or a web address. window: switch to an open window by title. folder: make a new folder in Desktop, Documents or Downloads. save: save a new document under its whole path; it handles the save window. react: watch n (or x, y, w, h) live and press keys the instant it looks different, times over, for at most seconds; without keys it only waits for the change. Use it when timing matters, such as in a game, or to wait for something to finish. follow: keep the pointer on the moving thing at x, y, w, h (a tight box around it), or on others that look the same; clicks also clicks it that often; along keeps the pointer on one line, as for a paddle. hold: in a game, keep keys (such as w or w+space) and a mouse button down for ms, and turn the view by dx and dy meanwhile; right and down are positive. screen: show the whole screen. see: get a picture of this window.',
+                  'type: add text where the cursor is, or in n. set: replace all text in n; for fields, not for documents that already hold text. keys: press keys such as enter or ctrl+l. menu: run an item of the menu bar by its path. open: start an app or a web address. window: switch to an open window by title. folder: make a new folder in Desktop, Documents or Downloads. save: save a new document under its whole path; it handles the save window. react: watch n (or x, y, w, h) live and press keys the instant it looks different, times over, for at most seconds; without keys it only waits for the change. Use it when timing matters, such as in a game, or to wait for something to finish. follow: keep the pointer on the moving thing at x, y, w, h (a tight box around it), or on others that look the same; clicks also clicks it that often; along keeps the pointer on one line, as for a paddle. hold: in a game, keep keys (such as w or w+space) and a mouse button down for ms. With x and y of the picture, a 3D view first turns until that spot is in the middle; dx and dy turn it blindly instead, right and down are positive. screen: show the whole screen. see: get a picture of this window.',
               },
               n: { type: 'integer', description: 'Number of the target.' },
               x: { type: 'number' },
@@ -259,7 +264,7 @@ export function headStart(task: string, screen: Screen, ask: Ask, { mark, care, 
   const first = look.then(async (seen) => {
     if (numbers || quick(screen.rows()) || (care !== 'show' && memory?.get(task))) return null;
     const picture = await pictureFor(wantsPicture(task, seen), seen, screen, signal);
-    return ask([...opening(task, past, screen.own.about, care), { role: 'user', content: show(seen, picture) }], toolbox(mark, care), signal);
+    return ask([...opening(task, past, screen.own.about, care), { role: 'user', content: show(seen, picture, { game: screen.game() }) }], toolbox(mark, care), signal);
   });
   // Nobody may be waiting for these.
   look.catch(() => {});
@@ -416,6 +421,9 @@ async function work(
   if (!acted && elsewhere(quick)) look = await screen.look(signal);
   if (acted) messages.push({ role: 'user', content: `Already done for this:\n${log.join('\n')}\nCarry on from the screen as it is now.` });
   let rejections = 0;
+  let notes = '';
+  let earlier: Picture | undefined;
+  let same = { plan: '', times: 0 };
   let stuck = 0;
   let warned = false;
   /** Risky steps that already had their yes: one yes is for one time. */
@@ -432,7 +440,7 @@ async function work(
   /** The outcome once the screen backs it up; until then, what to tell the model. */
   const finished = async (said: string, steps: number): Promise<Outcome | string> => {
     hooks.event?.({ type: 'checking', said });
-    const check = await verify(task, before, log, said, look, screen, ask, signal);
+    const check = await verify(task, before, notes ? [`Notes: ${notes}`, ...log.slice(-3 * RECENT)] : log, said, look, screen, ask, signal);
     hooks.event?.({ type: 'checked', ...check });
     if (check.finished) {
       // What was read from the screen may be something else the next time.
@@ -453,8 +461,11 @@ async function work(
     const wanted = see || wantsPicture(task, look);
     const began = await ahead?.catch(() => null);
     ahead = undefined;
+    const game = screen.game();
+    forget(messages);
     const picture = began ? look.picture : await pictureFor(wanted, look, screen, signal);
-    const answer = began ?? (await ask([...messages, { role: 'user', content: show(look, picture) }], tools, signal));
+    const answer = began ?? (await ask([...messages, { role: 'user', content: show(look, picture, { game, notes, last: game ? earlier : undefined }) }], tools, signal));
+    earlier = picture;
     const thinkMs = Math.round(performance.now() - started);
     // The answer was made before the person spoke up, so it is thought through again.
     if (hear(hooks.notes?.() ?? [])) continue;
@@ -520,7 +531,7 @@ async function work(
       continue;
     }
     let plan = (actions as Action[]).map((action) => ((action.do === 'set' || action.do === 'type') && screen.own.rightPath ? { ...action, text: screen.own.rightPath(action.text) } : action));
-    if (!(wanted && look.picture) && plan.some((action) => (action.do === 'click' || action.do === 'react' || action.do === 'follow') && action.n === undefined)) {
+    if (!(wanted && look.picture) && plan.some((action) => ((action.do === 'click' || action.do === 'react' || action.do === 'follow') && action.n === undefined) || (action.do === 'hold' && action.x !== undefined))) {
       see = true;
       reply('Not run: x and y need a picture. Here it is.');
       continue;
@@ -532,6 +543,7 @@ async function work(
       const n = screen.under(x, y);
       return n === undefined ? action : { ...rest, n };
     });
+    if (typeof input.notes === 'string' && input.notes.trim()) notes = input.notes.trim();
     const saying = typeof input.saying === 'string' ? input.saying : '';
     const verdict = judge(plan, look.window?.app ?? '', (n) => screen.label(n), look.window?.title);
     if (verdict.kind === 'secret') {
@@ -570,8 +582,9 @@ async function work(
       }
     }
 
-    const same = JSON.stringify(plan);
-    if (repeated.plan === same && repeated.times >= MAX_REPEATS) {
+    const now = JSON.stringify(plan);
+    same = { plan: now, times: same.plan === now ? same.times + 1 : 1 };
+    if (repeated.plan === now && repeated.times >= MAX_REPEATS) {
       if (++stuck >= MAX_STUCK) return { ok: false, text: STUCK, steps };
       reply(`Not run: this exact step already failed ${repeated.times} times. Do it another way, or call give_up.`);
       continue;
@@ -624,13 +637,14 @@ async function work(
     const times = (seen.get(shown) ?? 0) + 1;
     seen.set(shown, times);
     // Each step does something, and yet the screen keeps coming back: two switches being flipped in turn, for example.
-    const round = look.tree !== '' && times > MAX_RETURNS && !result.stuck;
+    const round = look.tree !== '' && !game && times > MAX_RETURNS && !result.stuck;
     if (round) {
       see = true;
       stuck += 1;
       if (stuck >= MAX_STUCK) return { ok: false, text: STUCK, steps };
       result.report += ' The screen is back to how it was before, so this is going round in circles. Look at the picture: it may be done already. If not, do it another way.';
     }
+    const nudge = same.times % MAX_SAME > 0 ? '' : ` You have now done exactly this ${same.times} times. If it is not getting you there, do something else.`;
     const closing = typeof input.finish === 'string' ? input.finish.trim() : '';
     // What the person said meanwhile is heard before anything is called finished.
     const more = hooks.notes?.() ?? [];
@@ -638,7 +652,7 @@ async function work(
       const end = await finished(closing, steps);
       if (typeof end === 'object') return end;
       reply(`${result.report}${kept} ${end}`);
-    } else reply(result.report === UNCHANGED ? `${UNCHANGED} If it was already so, as after saving twice, that is fine: go on or call done.` : result.report + kept);
+    } else reply(result.report === UNCHANGED ? `${UNCHANGED} If it was already so, as after saving twice, that is fine: go on or call done.` : result.report + kept + nudge);
     hear(more);
     // Waiting for something slow is not being stuck.
     if (!result.stuck || plan.every((action) => action.do === 'wait')) {
@@ -646,7 +660,7 @@ async function work(
       repeated = { plan: '', times: 0 };
       continue;
     }
-    repeated = { plan: same, times: repeated.plan === same ? repeated.times + 1 : 1 };
+    repeated = { plan: now, times: repeated.plan === now ? repeated.times + 1 : 1 };
     if (++stuck >= MAX_STUCK) return { ok: false, text: STUCK, steps };
   }
   return { ok: false, text: 'I stopped because this was taking too many steps.', steps: MAX_STEPS };
@@ -681,19 +695,31 @@ async function verify(task: string, before: string, log: string[], claim: string
   return { finished, missing: finished ? '' : missing || 'The screen does not show the result.' };
 }
 
-function show(look: Look, picture?: Picture): Part[] {
+/** Said only where it helps, so that nothing else has to read it. */
+const GAME = `This window has no parts with numbers, so it is probably a game. It goes on while you think, so put several moves you are sure of in one act call. Do not pause it. In a 3D game use hold. Point at a thing with x and y and the view turns to it: with keys w that walks to it, with the left button it digs or hits it when it is near, and with the right one it uses it or places something. space jumps, dx and dy look around. The left button has to stay down long enough, often 1 to 3 seconds. Keep the view level: if the picture is mostly ground, look up with a negative dy. If something you look for is not around you, walk on instead of turning again. Check in the picture, also in the bar with what you carry, whether your last moves worked before you repeat them. Keep what you know about the place in notes.`;
+
+/** Long work would otherwise carry every old step along. What mattered is in its notes, and the person's words always stay. */
+function forget(messages: Message[]) {
+  const steps = messages.flatMap((message, i) => (message.role === 'assistant' && message.tool_calls ? [i] : []));
+  if (steps.length < 2 * RECENT) return;
+  const until = steps.at(-RECENT) ?? 0;
+  messages.splice(0, until, ...messages.slice(0, until).filter((message) => message.role !== 'tool' && !(message.role === 'assistant' && message.tool_calls)));
+}
+
+const sent = ({ mimeType, data }: Picture) => ({ type: 'image_url' as const, image_url: { url: `data:${mimeType};base64,${data}` } });
+
+function show(look: Look, picture?: Picture, { game = false, notes = '', last }: { game?: boolean; notes?: string; last?: Picture } = {}): Part[] {
   const open = look.windows.map((w) => `${w.id === look.window?.id ? '* ' : '- '}${w.title || w.app} (${w.app})`);
   const size = picture ? ` Picture: ${picture.width}x${picture.height} pixels.` : '';
   const words = look.whole
     ? `The whole screen. Point with x and y.${size}\nOpen windows:\n${open.join('\n')}`
     : look.window
-    ? `Open windows (* is the one shown):\n${open.join('\n')}\n${size}\n\n${look.tree}`
+    ? `Open windows (* is the one shown):\n${open.join('\n')}\n${size}\n\n${look.tree}${game ? `\n${GAME}` : ''}`
     : 'No window is open. Use open to start an app.';
   return [
-    { type: 'text', text: words },
-    ...(picture
-      ? [{ type: 'image_url' as const, image_url: { url: `data:${picture.mimeType};base64,${picture.data}` } }]
-      : []),
+    ...(picture && last ? [{ type: 'text' as const, text: 'Before your last moves:' }, sent(last)] : []),
+    { type: 'text', text: notes ? `Your notes: ${notes}\n\n${words}` : words },
+    ...(picture ? [sent(picture)] : []),
   ];
 }
 
@@ -786,7 +812,9 @@ export function toAction(value: unknown): Action | null {
       const keys = typeof v.keys === 'string' ? v.keys.toLowerCase().split('+').map((key) => key.trim()).filter(Boolean) : [];
       const by = (key: string) => Math.min(Math.max(Math.round(num(key) ?? 0), -4000), 4000);
       const hold = { do: 'hold' as const, keys, ...(v.button === 'left' || v.button === 'right' ? { button: v.button as 'left' | 'right' } : {}), dx: by('dx'), dy: by('dy'), ms: Math.min(Math.max(Math.round(num('ms') ?? 100), 0), 10_000) };
-      return keys.every(canHold) && (keys.length > 0 || hold.button || hold.dx || hold.dy) ? hold : null;
+      const [x, y] = [num('x'), num('y')];
+      if (x !== undefined && y !== undefined) Object.assign(hold, { x, y });
+      return keys.every(canHold) && (keys.length > 0 || hold.button || hold.dx || hold.dy || x !== undefined) ? hold : null;
     }
     case 'screen':
     case 'see':

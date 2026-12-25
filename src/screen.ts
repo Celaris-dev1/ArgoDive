@@ -7,6 +7,8 @@ import { DriverError, resultText } from './driver.ts';
 import { MADE, SAVED } from './folders.ts';
 import { isTerminal } from './safety.ts';
 import type { Driver, DriverResult } from './driver.ts';
+import { slid, turn } from './aim.ts';
+import type { Pixels } from './aim.ts';
 import { canHold } from './hands.ts';
 import type { Button, Hands } from './hands.ts';
 
@@ -72,8 +74,8 @@ export type Action =
   | { do: 'react'; n?: number; x?: number; y?: number; w?: number; h?: number; keys?: string; times: number; seconds: number }
   /** Keeps the pointer on something that moves, and clicks it when `clicks` is not 0. */
   | { do: 'follow'; n?: number; x?: number; y?: number; w?: number; h?: number; along?: 'x' | 'y'; clicks: number; seconds: number }
-  /** Keeps keys and a mouse button down for a while, and turns the view meanwhile: walking, digging and looking around in a game. */
-  | { do: 'hold'; keys: string[]; button?: Button; dx: number; dy: number; ms: number }
+  /** Keeps keys and a mouse button down for a while, and turns the view meanwhile, first to what is at x and y when they are given: walking, digging and looking around in a game. */
+  | { do: 'hold'; x?: number; y?: number; keys: string[]; button?: Button; dx: number; dy: number; ms: number }
   | { do: 'screen' }
   | { do: 'see' }
   | { do: 'wait'; ms?: number };
@@ -112,6 +114,10 @@ const DRAW_WAIT_MS = 3_000;
 /** How long the save window gets to come up, and the file to be written. */
 /** A press this short is seen by everything that looks for one. */
 const TAP_MS = 12;
+/** After this long a game shows what was done. */
+const DRAWN_MS = 70;
+/** Fewer pixels than this say too little about how far a view turns. */
+const MOVED = 25;
 /** A click needs a moment to do something before it is worth another one. */
 const CLICK_AGAIN_MS = 120;
 const SAVE_WAIT_MS = 2_500;
@@ -157,13 +163,15 @@ export class Screen {
   private seeing: { look: Look; done: Promise<void> } | null = null;
   /** An app the person keeps private is showing. */
   private covered = '';
+  /** By how many pixels each game's view turns for one step of the mouse. */
+  private turns = new Map<number, number>();
   private readonly needsFront: Set<string>;
 
   constructor(
     private readonly driver: Driver,
     /** Windows Dive must not use, such as the terminal it was started from. */
     private hidden: ReadonlySet<number> = new Set(),
-    readonly own: { /** Programs that ignored quiet input; their windows are brought to the front from then on. */ needsFront?: Set<string>; /** What the model should always know: where the person keeps things, and what they asked to be kept in mind. */ about?: string; /** Apps Dive never looks at. */ isPrivate?: (app: string) => boolean; /** Corrects a guessed path. */ rightPath?: (text: string) => string; makeFolder?: (path: string) => Promise<string>; watch?: Watch; hands?: () => Promise<Hands>; /** The real path behind one such as `~/Desktop/plan.txt`. */ whole?: (path: string) => string; pid?: number; lighten?: Lighten; aside?: <T>(look: () => Promise<T>) => Promise<T> } = {},
+    readonly own: { /** Programs that ignored quiet input; their windows are brought to the front from then on. */ needsFront?: Set<string>; /** What the model should always know: where the person keeps things, and what they asked to be kept in mind. */ about?: string; /** Apps Dive never looks at. */ isPrivate?: (app: string) => boolean; /** Corrects a guessed path. */ rightPath?: (text: string) => string; makeFolder?: (path: string) => Promise<string>; watch?: Watch; hands?: () => Promise<Hands>; pixels?: (picture: Picture) => Pixels; /** The real path behind one such as `~/Desktop/plan.txt`. */ whole?: (path: string) => string; pid?: number; lighten?: Lighten; aside?: <T>(look: () => Promise<T>) => Promise<T> } = {},
   ) {
     this.needsFront = own.needsFront ?? new Set();
   }
@@ -234,6 +242,16 @@ export class Screen {
     if (tree.length > MAX_TREE_CHARS) tree = `${tree.slice(0, MAX_TREE_CHARS)}\n(list cut short)`;
     this.last = { windows, window: this.current, tree };
     this.locate(state);
+    return this.last;
+  }
+
+  /** The same window once more, without asking for parts that a game does not have, which takes the longest. */
+  private async again(signal?: AbortSignal): Promise<Look> {
+    const windows = await this.windows(signal);
+    const window = windows.find(({ id }) => id === this.current?.id);
+    if (!window || !this.last || window.title !== this.last.window?.title) return this.look(signal);
+    this.current = window;
+    this.last = { windows, window, tree: this.last.tree };
     return this.last;
   }
 
@@ -431,6 +449,11 @@ export class Screen {
           }
         } else if (action.do === 'hold') {
           await flush();
+          // The picture that x and y were read from is gone once the view has moved.
+          if (action.x !== undefined && actions.slice(0, index).some((each) => each.do === 'hold')) {
+            notes.push('The actions after that were not run; look first.');
+            break;
+          }
           if (!stopped) await this.hold(action, signal);
           continue;
         } else if (action.do === 'react' || action.do === 'follow') {
@@ -472,7 +495,7 @@ export class Screen {
     }
 
     if (actions.every((action) => action.do === 'folder')) return { report: notes.join(' '), look: before, stuck: stopped };
-    let look = await this.look(signal).catch((error: unknown) => {
+    let look = await (!stopped && actions.every(isPlay) && this.game() ? this.again(signal) : this.look(signal)).catch((error: unknown) => {
       if (signal?.aborted || !this.whole || !(error instanceof DriverError)) throw error;
       this.whole = false;
       stopped = true;
@@ -737,13 +760,44 @@ export class Screen {
     return `Followed it${action.clicks > 0 ? ` and clicked it ${clicks} times` : ''}.`;
   }
 
-  private async hold({ keys, button, dx, dy, ms }: Extract<Action, { do: 'hold' }>, signal?: AbortSignal): Promise<void> {
+  /** Turns the view until what is at this spot of the picture is in the middle. */
+  private async aim(x: number, y: number, hands: Hands, signal?: AbortSignal): Promise<void> {
+    const { current } = this;
+    const seen = this.last?.picture;
+    const { pixels } = this.own;
+    if (!current || !seen || !pixels) throw new DriverError('x and y need a picture.');
+    // Which way and how far the picture went, so what is still missing can be told.
+    let done = 0;
+    let each = this.turns.get(current.id);
+    for (let nudge = 12; each === undefined && nudge < 500; nudge *= 3) {
+      const before = await this.shot(signal);
+      await sweep(hands, nudge, 0, signal);
+      done += nudge;
+      await sleep(DRAWN_MS, signal);
+      const after = await this.shot(signal);
+      const by = before && after ? slid(pixels(before), pixels(after)) : undefined;
+      // A nudge that moved it less than this says too little.
+      if (by !== undefined && by <= -MOVED) each = -by / nudge;
+    }
+    if (each === undefined) throw new DriverError('This view does not turn with the mouse, or shows too little to tell. Use dx and dy.');
+    this.turns.set(current.id, each);
+    await sweep(hands, Math.round(turn(x - seen.width / 2, each, seen.height)) - done, Math.round(turn(y - seen.height / 2, each, seen.height)), signal);
+  }
+
+  private async shot(signal?: AbortSignal): Promise<Picture | undefined> {
+    if (!this.current) return undefined;
+    const { pid, id } = this.current;
+    return picture(await this.call('get_window_state', { pid, window_id: id, include_accessibility_tree: false, max_image_dimension: MAX_PICTURE_SIDE }, signal));
+  }
+
+  private async hold({ x, y, keys, button, dx, dy, ms }: Extract<Action, { do: 'hold' }>, signal?: AbortSignal): Promise<void> {
     if (!this.own.hands) throw new DriverError('Holding keys only works in the app.');
     // A window that lists its parts is not a game, and there the button would press whatever is under the pointer.
-    if (button && this.rows().filter(({ label }) => NAMED.test(label) && !FRAME.test(label)).length > 0) throw new DriverError('Holding a mouse button is only for games. Use click here.');
+    if (button && !this.game()) throw new DriverError('Holding a mouse button is only for games. Use click here.');
     // The person may have gone to another window, and a held key must not land there.
     if (!this.whole && (await this.windows(signal))[0]?.id !== this.current?.id) await this.toFront(signal);
     const hands = await this.own.hands();
+    if (x !== undefined && y !== undefined) await this.aim(x, y, hands, signal);
     const down: (() => void)[] = [];
     try {
       for (const key of keys) {
@@ -755,22 +809,18 @@ export class Screen {
         hands.button(button, true);
       }
       const from = performance.now();
-      // Turning takes no longer than it has to, and never one big jump, which games may ignore.
-      const turning = Math.min(ms, Math.max(Math.abs(dx), Math.abs(dy)) / 3);
-      const moved = { x: 0, y: 0 };
-      for (let part = 0; (dx || dy) && part < 1; ) {
-        part = turning > 0 ? Math.min((performance.now() - from) / turning, 1) : 1;
-        const [x, y] = [Math.round(dx * part), Math.round(dy * part)];
-        if (x !== moved.x || y !== moved.y) hands.move(x - moved.x, y - moved.y);
-        moved.x = x;
-        moved.y = y;
-        await sleep(8, signal);
-      }
+      await sweep(hands, dx, dy, signal);
       await sleep(Math.max(ms - (performance.now() - from), 0), signal);
     } finally {
       // Whatever happens, nothing stays down.
       for (const up of down.reverse()) up();
     }
+  }
+
+  /** Whether this window is only a picture, with nothing in it that has a name, as games are. */
+  game(): boolean {
+    const { current } = this;
+    return Boolean(this.own.hands && current && !this.whole && !isTerminal(current.app)) && !this.rows().some(({ label }) => (NAMED.test(label) && !FRAME.test(label)) || WRITING.test(label));
   }
 
   private holdsText(): boolean {
@@ -915,6 +965,7 @@ function needsNoLook(action: Action): boolean {
 /** Some apps show their picture but do not say what is in it. */
 const NAMED = /^(?:push |toggle |radio |split )?(?:button|link|hyperlink|menu item|menuitem|tab|tab item|check ?box|radio|list item|ax(?:button|link|checkbox|radiobutton|menuitem))\b.*"[^"]+"/i;
 /** The buttons every window has on Windows. */
+const WRITING = /^(?:document|edit|text|entry|ax ?text)/i;
 const FRAME = /"(?:minimize|maximize|restore|close|system)"/i;
 const NO_NUMBERS = 'This window gives no numbers. Point with x and y from the picture, or press keys.';
 const WAS_AWAY = 'That window had been put away. It is open again now; use the newest list.';
@@ -954,4 +1005,17 @@ function findPopup(value: unknown): number | undefined {
     if (found !== undefined) return found;
   }
   return undefined;
+}
+
+/** What is done over and over in a game, and does not open anything. */
+const isPlay = ({ do: what }: Action) => what === 'hold' || what === 'react' || what === 'follow' || what === 'wait' || what === 'see';
+
+/** Moves the mouse this far, quickly but never in one big jump, which games may ignore. */
+async function sweep(hands: Hands, dx: number, dy: number, signal?: AbortSignal): Promise<void> {
+  const parts = Math.ceil(Math.max(Math.abs(dx), Math.abs(dy)) / 24);
+  const at = (part: number, all: number) => Math.round((all * part) / parts);
+  for (let part = 1; part <= parts; part++) {
+    hands.move(at(part, dx) - at(part - 1, dx), at(part, dy) - at(part - 1, dy));
+    await sleep(8, signal);
+  }
 }

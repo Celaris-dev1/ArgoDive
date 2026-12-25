@@ -605,3 +605,21 @@ test('what is held is always let go, and only games have a mouse button held', a
   expect(toAction({ do: 'hold', keys: 'enter' })).toBeNull();
   expect([judge([walk], 'Game', () => '').kind, judge([walk], 'Slack', () => '').kind, judge([{ do: 'hold', keys: ['ctrl', 'w'], dx: 0, dy: 0, ms: 9 }], 'Game', () => '').kind]).toEqual(['ok', 'ask', 'ask']);
 });
+
+test('long work forgets its old steps, but never its notes or what the person said', async () => {
+  const steps = Array.from({ length: 90 }, (_, i): Move => ['act', { saying: 'working', actions: [{ do: 'set', n: 0, text: `line ${i}` }], ...(i === 3 ? { notes: 'Ada lives in Lagos' } : {}) }]);
+  const model = script(...steps, ['done', { text: 'All written.' }], yes);
+  let turn = 0;
+  const notes = () => (++turn === 5 ? ['keep it polite'] : []);
+  const outcome = await dive('write ninety lines', new Screen(fakeComputer().driver), model.ask, { ...people(), notes });
+  expect(outcome).toMatchObject({ ok: true, steps: 91 });
+  const late = model.seen[89] ?? [];
+  const words = JSON.stringify(late);
+  expect(late.length).toBeLessThan(90);
+  expect(words).toContain('keep it polite');
+  expect(words).toContain('Your notes: Ada lives in Lagos');
+  expect(words).not.toContain('line 10\\"');
+  // Every answer still belongs to a step that is there.
+  const calls = late.flatMap((message) => (message.role === 'assistant' ? (message.tool_calls ?? []).map(({ id }) => id) : []));
+  expect(late.flatMap((message) => (message.role === 'tool' ? [message.tool_call_id] : []))).toEqual(calls);
+});
