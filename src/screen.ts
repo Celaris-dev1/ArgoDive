@@ -648,6 +648,7 @@ export class Screen {
         if (Date.now() > until) throw new DriverError('Another window is in front.');
         await sleep(40, signal);
       }
+      (await this.own.hands?.())?.front?.(pid);
     }
   }
 

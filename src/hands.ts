@@ -15,6 +15,8 @@ export interface Hands {
   to(x: number, y: number): void;
   /** Types at once, where the driver would take its time for every letter. */
   type?(text: string): Promise<void>;
+  /** Puts a program in front, where the driver's word for it cannot be relied on. */
+  front?(pid: number): void;
 }
 
 /** Every key that can be held: its scan code on Windows, its code on a Mac, and its name on Linux. */
@@ -28,6 +30,8 @@ const LETTERS: [string, number[], number[]][] = [
 ];
 for (const [names, windows, mac] of LETTERS) for (const [i, name] of [...names].entries()) KEYS[name] = [windows[i] ?? 0, mac[i] ?? 0, name.charCodeAt(0)];
 export const canHold = (name: string) => Object.hasOwn(KEYS, name);
+
+const UTF8 = 0x08000100;
 
 let ready: Promise<Hands> | undefined;
 export const hands = () => (ready ??= open());
@@ -63,6 +67,10 @@ async function open(): Promise<Hands> {
     const set = graphics.func('void CGEventSetIntegerValueField(void *event, uint32_t field, int64_t value)');
     const post = graphics.func('void CGEventPost(uint32_t tap, void *event)');
     const free = foundation.func('void CFRelease(void *thing)');
+    const application = graphics.func('void *AXUIElementCreateApplication(int32_t pid)');
+    const change = graphics.func('int32_t AXUIElementSetAttributeValue(void *element, void *name, void *value)');
+    const string = foundation.func('void *CFStringCreateWithCString(void *allocator, const char *text, uint32_t encoding)');
+    const yes = koffi.decode(foundation.symbol('kCFBooleanTrue'), 'void *') as unknown;
     const send = (made: unknown) => {
       post(0, made);
       free(made);
@@ -87,6 +95,12 @@ async function open(): Promise<Hands> {
       }
     };
     return {
+      front(pid) {
+        const [program, name] = [application(pid), string(null, 'AXFrontmost', UTF8)];
+        change(program, name, yes);
+        free(name);
+        free(program);
+      },
       to: (x, y) => send(moused(null, drag(), { x, y }, other())),
       async type(text) {
         // A Mac takes about twenty letters at a time; a new line is a key of its own.
