@@ -9,7 +9,10 @@ import { Screen } from '../src/screen.ts';
 import type { Look } from '../src/screen.ts';
 
 const home = process.env.DIVE_HOME ?? (await mkdtemp(join(tmpdir(), 'dive-')));
-const editor = process.platform === 'win32' ? 'notepad' : 'mousepad';
+const mac = process.platform === 'darwin';
+const editor = process.platform === 'win32' ? 'notepad' : mac ? 'TextEdit' : 'mousepad';
+/** How each system lists the place to write in. */
+const AREA = /\[(\d+)\] (?:document|edit|text|axtextarea)\b/i;
 const timed = async <T>(what: string, work: () => Promise<T>): Promise<T> => {
   const from = performance.now();
   const value = await work();
@@ -37,11 +40,12 @@ const driver: Driver = {
 let failed = '';
 try {
   const screen = new Screen(driver);
+  if (mac) console.log('permissions', JSON.stringify((await real.call('check_permissions')).structuredContent));
   console.log('windows', (await screen.windows()).map((w) => `${w.title} (${w.app})`));
   await timed('first look', () => screen.look());
   let { report, look } = await timed('open', () => screen.act([{ do: 'open', name: editor }]));
   console.log(report, describe(look));
-  const field = /\[(\d+)\] (?:document|edit|text)\b/i.exec(look.tree)?.[1];
+  const field = AREA.exec(look.tree)?.[1];
   if (!field) throw new Error('No text area found.');
   ({ report, look } = await timed('type', () =>
     screen.act([{ do: 'type', n: Number(field), text: 'Argo Dive was here' }]),
@@ -66,7 +70,7 @@ try {
   if (!look.tree.includes('Typed over it') || look.tree.includes('was here')) failed = 'The menu did not select the text.';
   if (process.platform === 'win32') {
     // Notepad takes neither a direct text change nor quiet shortcuts.
-    const area = () => Number(/\[(\d+)\] (?:document|edit|text)\b/i.exec(look.tree)?.[1]);
+    const area = () => Number(AREA.exec(look.tree)?.[1]);
     ({ report, look } = await timed('replace', () => screen.act([{ do: 'set', n: area(), text: 'Replaced once' }])));
     console.log(report, describe(look));
     if (!look.tree.includes('Replaced once') || look.tree.includes('Typed over')) failed ||= 'The text was not replaced.';

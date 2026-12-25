@@ -9,7 +9,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        os: [ubuntu-latest, windows-latest, macos-latest]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 10
     steps:
@@ -26,12 +26,15 @@ jobs:
         run: |
           New-Item -Force HKLM:\SOFTWARE\Policies\Microsoft\Edge | Out-Null
           Set-ItemProperty HKLM:\SOFTWARE\Policies\Microsoft\Edge HideFirstRunExperience 1
+      - name: Let the text editor start with an empty page
+        if: runner.os == 'macOS'
+        run: defaults write com.apple.TextEdit NSShowAppCentricOpenPanelInsteadOfUntitledFile -bool false
       - name: Use a real window
-        if: runner.os == 'Windows'
+        if: runner.os != 'Linux'
         run: bun test/smoke.ts
       - uses: actions/upload-artifact@v4
-        if: always() && runner.os == 'Windows'
+        if: always() && runner.os != 'Linux'
         with:
-          name: whole-screen
+          name: whole-screen-${{ runner.os }}
           path: whole-screen.png
           if-no-files-found: ignore

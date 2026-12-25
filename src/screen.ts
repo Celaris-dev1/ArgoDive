@@ -86,8 +86,8 @@ const BROWSER = /\b(edge|chrome|chromium|firefox|brave|opera|vivaldi|safari)\b/i
 /** A browser that is already on the page asked for shows no change, so this is how long one is waited for. */
 const SAME_PAGE_MS = 1_500;
 /** Keys that can take the person's work away, so they never run on a window that has not been looked at. */
-const CLOSE = /^alt\+f4$/i;
-const LOSES = /^(?:(?:ctrl|control|cmd)\+[axwz]|alt\+f4|delete|del|backspace)$/i;
+const CLOSE = /^(?:alt\+f4|cmd\+q)$/i;
+const LOSES = /^(?:(?:ctrl|control|cmd)\+[axwzq]|alt\+f4|delete|del|backspace)$/i;
 /** How a browser lists the page itself on Windows, Linux and Mac, once it has something in it. */
 const PAGE = /^(\s*)- (?:\[\d+\] )?(?:document|web ?area|axwebarea)\b.*\n\1\s+- /im;
 
@@ -457,7 +457,7 @@ export class Screen {
     if (clicked.isError) return false;
     // Everything in the field is about to be replaced, so make sure the keys go to this window.
     await this.toFront(signal);
-    await press(['ctrl', 'a']);
+    await press([process.platform === 'darwin' ? 'cmd' : 'ctrl', 'a']);
     const text = String(step.args.value);
     if (text) await this.call('type_text', { text, scope: 'desktop' }, signal);
     else await press(['delete']);

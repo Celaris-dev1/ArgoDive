@@ -14,7 +14,15 @@ interface Download {
 
 const VERSION = '0.38.0';
 const DRIVER = `https://github.com/trycua/cua/releases/download/cua-driver-rs-v${VERSION}/cua-driver-rs-${VERSION}`;
+/** One file for both kinds of Mac. */
+const MAC = {
+  url: `${DRIVER}-darwin-universal-binary.tar.gz`,
+  sha256: '2bb8dc4a7e69185ffd04c4a9c0eab590bd2c54b72c2c1be13ab675be4f487732',
+  binary: 'cua-driver',
+};
 const DRIVERS: Partial<Record<string, Download & { binary: string }>> = {
+  'darwin-arm64': MAC,
+  'darwin-x64': MAC,
   'win32-x64': {
     url: `${DRIVER}-windows-x86_64-binary.zip`,
     sha256: '5edaa74d0afa1b55a9668dbc4f32736507bd2bd4d75b18ca1dc8881bb12402b5',

@@ -38,11 +38,14 @@ interface Waiting {
   reject(error: unknown): void;
 }
 
+/** On a Mac the driver works under Dive's own permissions instead of asking for its own, so there is one name to allow. */
+const ON_MAC = process.platform === 'darwin' ? ['--direct', '--embedded', '--host-bundle-id', 'top.argoai.dive'] : [];
+
 /** Dive draws its own cursor, so the driver's is switched off. */
 export async function startDriver(binary: string, home: string): Promise<Driver> {
   // The driver never needs our gateway key, so it does not get one.
   const { DIVE_API_KEY: _key, ...env } = process.env;
-  const child = spawn(binary, ['mcp', '--no-overlay'], {
+  const child = spawn(binary, ['mcp', '--no-overlay', ...ON_MAC], {
     env: { ...env, ...QUIET, CUA_DRIVER_RS_HOME: home },
     stdio: ['pipe', 'pipe', 'ignore'],
     windowsHide: true,
