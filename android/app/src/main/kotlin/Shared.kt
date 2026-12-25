@@ -141,7 +141,7 @@ class Shared private constructor(private val context: Context) {
     private fun save(text: String) {
         val cipher = Cipher.getInstance("AES/GCM/NoPadding").apply { init(Cipher.ENCRYPT_MODE, secret()) }
         val sealed = cipher.iv + cipher.doFinal(text.toByteArray())
-        kept.edit().putString("all", Base64.encodeToString(sealed, Base64.NO_WRAP)).apply()
+        kept.edit().putString("all", Base64.encodeToString(sealed, Base64.NO_WRAP)).commit()
     }
 
     @Synchronized

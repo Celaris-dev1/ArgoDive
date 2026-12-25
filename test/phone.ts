@@ -34,16 +34,27 @@ function check(what: string, good: unknown, more: unknown = '') {
   if (!good) process.exitCode = 1;
 }
 
-/** Runs code in one of the app's pages. */
-async function page(part: string) {
-  const address = await until(`the ${part} page opens`, async () => {
-    const pid = (await shell(`pidof ${APP}`)).trim();
-    await adb('forward', `tcp:${PAGES}`, `localabstract:webview_devtools_remote_${pid}`);
-    const pages = (await (await fetch(`http://127.0.0.1:${PAGES}/json/list`)).json()) as { url: string; webSocketDebuggerUrl: string }[];
-    return pages.find(({ url }) => url.endsWith(`#${part}`))?.webSocketDebuggerUrl;
+const startApp = () => shell(`am start -W -n ${APP}/.Home`);
+
+/** Runs code in one of the app's pages, once that page answers: one that is only just being made may never do so. */
+const page = (part: string) =>
+  until(`the ${part} page is ready`, async () => {
+    const found = await attach(part);
+    if (await found.run('typeof window.fromAndroid === "function"', 2_000).catch(() => false)) return found;
+    found.leave();
+    return null;
   });
+async function attach(part: string) {
+  const pid = (await shell(`pidof ${APP}`)).trim();
+  await adb('forward', `tcp:${PAGES}`, `localabstract:webview_devtools_remote_${pid}`);
+  const pages = (await (await fetch(`http://127.0.0.1:${PAGES}/json/list`)).json()) as { url: string; webSocketDebuggerUrl: string }[];
+  const address = pages.find(({ url }) => url.endsWith(`#${part}`))?.webSocketDebuggerUrl;
+  if (!address) throw new Error(`There is no ${part} page.`);
   const socket = new WebSocket(address);
-  await new Promise((resolve) => socket.addEventListener('open', resolve, { once: true }));
+  await new Promise((resolve, reject) => {
+    socket.addEventListener('open', resolve, { once: true });
+    socket.addEventListener('close', () => reject(new Error('It closed.')), { once: true });
+  });
   let last = 0;
   const waiting = new Map<number, (value: unknown) => void>();
   socket.addEventListener('message', ({ data }) => {
@@ -51,16 +62,15 @@ async function page(part: string) {
     if (news.method === 'Runtime.exceptionThrown') console.log('page error:', JSON.stringify(news.params).slice(0, 600));
     if (news.id) waiting.get(news.id)?.(news.result?.exceptionDetails ? undefined : news.result?.result?.value);
   });
-  const send = (method: string, params: object) =>
+  const send = (method: string, params: object, ms: number) =>
     new Promise<unknown>((resolve, reject) => {
       const id = ++last;
-      const late = setTimeout(() => reject(new Error(`The ${part} page did not answer: ${JSON.stringify(params).slice(0, 300)}`)), ANSWER_MS);
+      const late = setTimeout(() => reject(new Error(`The ${part} page did not answer: ${JSON.stringify(params).slice(0, 300)}`)), ms);
       waiting.set(id, (value) => (clearTimeout(late), resolve(value)));
       socket.send(JSON.stringify({ id, method, params }));
     });
-  void send('Runtime.enable', {});
-  const run = (expression: string) => send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true, userGesture: true });
-  await until(`the ${part} page is ready`, async () => run('typeof window.fromAndroid === "function"'));
+  void send('Runtime.enable', {}, ANSWER_MS).catch(() => {});
+  const run = (expression: string, ms = ANSWER_MS) => send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true, userGesture: true }, ms);
   /** Asks the Android side directly, next to what the page itself asks. */
   const ask = async <T>(name: string, args: object = {}): Promise<T> => {
     const answer = (await run(`new Promise((resolve) => {
@@ -75,9 +85,9 @@ async function page(part: string) {
   const read = (at: string) => run(`document.querySelector(${JSON.stringify(at)})?.textContent ?? ''`) as Promise<string>;
   const mode = () => run(`document.querySelector('.bar')?.dataset.mode`) as Promise<string>;
   const click = (at: string) => run(`document.querySelector(${JSON.stringify(at)}).click()`);
-  return { run, ask, read, mode, click };
+  return { run, ask, read, mode, click, leave: () => socket.close() };
 }
-type Page = Awaited<ReturnType<typeof page>>;
+type Page = Awaited<ReturnType<typeof attach>>;
 
 interface Asked {
   messages: { role: string; content: unknown }[];
@@ -241,12 +251,12 @@ async function useTheComputer() {
   phones = open;
   // A virtual phone knows the machine it runs on by this number.
   const code = toCode({ at: [`10.0.2.2:${open.port}`], secret });
-  await shell(`am start -n ${APP}/.Home`);
-  let home = await page('home');
-  await home.ask('save', { text: JSON.stringify({ computer: code }) });
-  await home.run('location.reload()');
-  await sleep(500);
-  home = await page('home');
+  await startApp();
+  await (await page('home')).ask('save', { text: JSON.stringify({ computer: code }) });
+  // What is kept has to be there again after the app was stopped.
+  await shell(`am force-stop ${APP}`);
+  await startApp();
+  const home = await page('home');
   await until('the phone finds the computer', async () => open.connected === 1);
   await until('the page says so', async () => (await home.run(`document.querySelector('.home').dataset.link`)) === 'near');
   await sleep(500);
@@ -265,20 +275,16 @@ async function useTheComputer() {
 
 await adb('install', '-r', '-g', process.argv[2] ?? 'android/app/build/outputs/apk/debug/app-debug.apk');
 await adb('reverse', `tcp:${AI}`, `tcp:${AI}`);
-await shell(`am start -n ${APP}/.Home`);
+await startApp();
 for (const [name, part] of [['phone', useThePhone], ['computer', useTheComputer]] as const) {
   try {
     await part();
   } catch (error) {
     check(name, false, (error as Error).message);
     await shoot(`${name}-wrong`).catch(() => {});
-    // What each part of the app is busy with goes into the phone's own log.
-    await shell(`run-as ${APP} kill -3 $(pidof ${APP})`).catch((why: Error) => console.log(why.message));
-    await sleep(2_000);
-    await Bun.write(`shots/${name}-threads.txt`, await adb('exec-out', 'su', '0', 'sh', '-c', "'cat /data/anr/* | head -c 400000'").catch(String));
   }
 }
-await Bun.write('shots/phone-log.txt', await adb('logcat', '-d', '-t', '6000'));
+await Bun.write('shots/phone-log.txt', await adb('logcat', '-d'));
 void ai.stop(true);
 console.log(process.exitCode ? 'FAILED' : 'PASSED');
 process.exit();
