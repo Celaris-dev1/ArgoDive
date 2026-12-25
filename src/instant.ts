@@ -87,6 +87,12 @@ const ON_MAC: Record<string, string> = {
   'ctrl+y': 'cmd+shift+z', f5: 'cmd+r', f11: 'ctrl+cmd+f', 'alt+left': 'cmd+[', 'alt+right': 'cmd+]', 'alt+f4': 'cmd+q',
   'ctrl+end': 'cmd+down', 'ctrl+home': 'cmd+up', 'ctrl+plus': 'cmd+=', 'ctrl+minus': 'cmd+-', 'ctrl+tab': 'ctrl+tab',
 };
+/** What only a phone has. */
+const ON_PHONE: typeof SHORTCUTS = [
+  [/^(?:go )?(?:to )?(?:the |my )?home(?: ?screen)?$/, 'home', 'Here is your home screen.'],
+  [/^(?:show|open|see)(?: me)?(?: the| my)? (?:recent apps|recents|open apps)$/, 'recents', 'Here are your open apps.'],
+  [/^(?:show|open|see|read|check)(?: me)?(?: the| my)? notifications?$/, 'notifications', 'Here are your notifications.'],
+];
 const native = (keys: string, mac: boolean) => (mac ? (ON_MAC[keys] ?? keys.replace(/^ctrl\+/, 'cmd+')) : keys);
 const KEYS: Record<string, string> = {
   enter: 'enter', return: 'enter', escape: 'escape', esc: 'escape', tab: 'tab', space: 'space', spacebar: 'space', backspace: 'backspace',
@@ -129,7 +135,7 @@ const clean = (words: string) => words.trim().replace(PLEASE, '').replace(/[\s.!
 
 function one(text: string, rows: readonly { n: number; label: string }[], mac: boolean): Step | null {
   const low = text.toLowerCase();
-  for (const [pattern, keys, said, unseen] of SHORTCUTS) {
+  for (const [pattern, keys, said, unseen] of process.platform === 'android' ? [...ON_PHONE, ...SHORTCUTS] : SHORTCUTS) {
     if (pattern.test(low)) return { saying: said.replace(/\.$/, ''), actions: [{ do: 'keys', keys: native(keys, mac) }], said, ...(unseen ? { unseen } : {}), ...(keys === 'ctrl+s' ? { alone: true } : {}) };
   }
 

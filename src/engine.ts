@@ -88,6 +88,10 @@ const STUCK = 'I got stuck, so I stopped.';
 
 const WINDOWS = '- Open pages of Windows settings directly, such as ms-settings:colors. In a drop-down list, press the first letters of the choice and then enter.';
 const MAC = '- This is a Mac: shortcuts use cmd, not ctrl. Open pages of System Settings directly, such as x-apple.systempreferences:com.apple.Appearance-Settings.extension. In a dialog for opening or saving, press cmd+shift+g to type a whole path.';
+const PHONE = `- This is an Android phone, not a computer. One app shows at a time: use open with its name to go to another, and never window. What the other rules say about a mouse, menus, files and folders does not apply.
+- keys knows only back, home, recents, notifications, quicksettings (Wi-Fi, sound, torch and such), enter and backspace. A click with button right is a long press.
+- The list holds only what is on the screen now. Scroll to find more, and search inside an app when it can. The keyboard is not in the list: use set or type.
+- To write to somebody, find their conversation in the app that was named, or in Messages. Read the name at the top before you write, and set confirm with the words and the name before you send. The same goes for calling.`;
 const ONLY_SHOW = '- The person wants to do everything themselves. You cannot click or type. Point with mark at the next thing to use and say what to do there.';
 
 const SYSTEM = `You use the person's computer for them. Each turn you get a list of the parts of the current window, numbered like [12], and a picture of it when that helps.
@@ -97,7 +101,7 @@ const SYSTEM = `You use the person's computer for them. Each turn you get a list
 - If a menu does not run or a pop-up or the taskbar is not in the picture, use screen first, then open the menu there and point with x and y; use window to go back. Keyboard shortcuts are often quicker.
 - Numbers change after every act, so always use the newest list.
 - After typing in a search or address box, press enter instead of clicking a button. To search the web or a well-known site, open its search address, such as https://www.youtube.com/results?search_query=words.
-${process.platform === 'darwin' ? MAC : WINDOWS}
+${process.platform === 'android' ? PHONE : process.platform === 'darwin' ? MAC : WINDOWS}
 - Do what was asked and nothing more. A new document stays unsaved unless they want it saved.
 - To make a new folder, use folder with its whole path instead of clicking.
 - For the menu bar, use menu with the whole path instead of clicking menus open, even when they are closed; guess the usual names.

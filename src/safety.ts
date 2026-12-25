@@ -10,6 +10,9 @@ const SECRET =
   /\b(password|passcode|passphrase|pin( code)?|otp|one[- ]time code|verification code|security code|cvv|cvc|card number|recovery (phrase|key|code)|seed phrase|private key)\b/i;
 const TERMINAL = /\b(terminal|konsole|xterm|powershell|command prompt|cmd\.exe|iterm2?|alacritty|kitty|wezterm)\b/i;
 
+/** The phone rings on the other side at once. */
+const CALLS = /^(?:(?:video|voice|audio|phone|start) )*call\b(?! (?:log|history|settings|recording|forwarding))/i;
+
 /** Where ctrl+c stops a program and typed words are orders. */
 export const isTerminal = (app: string) => TERMINAL.test(app);
 
@@ -29,7 +32,7 @@ export function judge(actions: readonly Action[], app: string, label: (n: number
       return { kind: 'secret', about: short(label(action.n)) };
   }
   for (const action of actions) {
-    if (action.do === 'click' && RISKY.test(name(label(action.n)))) return { kind: 'ask', about: `Press ${short(label(action.n))}`, action };
+    if (action.do === 'click' && (RISKY.test(name(label(action.n))) || CALLS.test(name(label(action.n))))) return { kind: 'ask', about: `Press ${short(label(action.n))}`, action };
     if (action.do === 'menu' && RISKY.test(action.path.join(' '))) return { kind: 'ask', about: `Use the menu ${action.path.join(' > ')}`, action };
     if (action.do === 'keys') {
       const keys = action.keys.replace(/\s/g, '');

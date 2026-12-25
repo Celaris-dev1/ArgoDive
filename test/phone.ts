@@ -1,0 +1,253 @@
+/**
+ * Uses the app on a virtual Android phone, the way a person would: `bun test/phone.ts app.apk`.
+ * The AI is played by this program, so nothing leaves the machine; the rest is the real thing.
+ */
+import { mkdirSync } from 'node:fs';
+import { letPhonesIn } from '../app/phones.ts';
+import type { Phones } from '../app/phones.ts';
+import { Session } from '../app/session.ts';
+import { REST } from '../app/state.ts';
+import type { ToComputer } from '../src/link.ts';
+import { sleep, until } from './bar.ts';
+
+const APP = 'top.argoai.dive';
+const AI = 8765;
+const LINK = 41_000;
+const PAGES = 9334;
+mkdirSync('shots', { recursive: true });
+
+async function adb(...args: string[]): Promise<string> {
+  const run = Bun.spawn(['adb', ...args], { stdout: 'pipe', stderr: 'pipe' });
+  const [said, wrong] = await Promise.all([new Response(run.stdout).text(), new Response(run.stderr).text()]);
+  if ((await run.exited) !== 0) throw new Error(`adb ${args[0]}: ${wrong || said}`);
+  return said;
+}
+const shell = (command: string) => adb('shell', command);
+async function shoot(name: string) {
+  const run = Bun.spawn(['adb', 'exec-out', 'screencap', '-p'], { stdout: 'pipe' });
+  await Bun.write(`shots/phone-${name}.png`, await new Response(run.stdout).arrayBuffer());
+}
+function check(what: string, good: unknown, more: unknown = '') {
+  console.log(`${good ? 'ok  ' : 'FAIL'} ${what}${good ? '' : ` ${typeof more === 'string' ? more : JSON.stringify(more)}`}`);
+  if (!good) process.exitCode = 1;
+}
+
+/** Runs code in one of the app's pages. */
+async function page(part: string) {
+  const address = await until(`the ${part} page opens`, async () => {
+    const pid = (await shell(`pidof ${APP}`)).trim();
+    await adb('forward', `tcp:${PAGES}`, `localabstract:webview_devtools_remote_${pid}`);
+    const pages = (await (await fetch(`http://127.0.0.1:${PAGES}/json/list`)).json()) as { url: string; webSocketDebuggerUrl: string }[];
+    return pages.find(({ url }) => url.endsWith(`#${part}`))?.webSocketDebuggerUrl;
+  });
+  const socket = new WebSocket(address);
+  await new Promise((resolve) => socket.addEventListener('open', resolve, { once: true }));
+  let last = 0;
+  const waiting = new Map<number, (value: unknown) => void>();
+  socket.addEventListener('message', ({ data }) => {
+    const news = JSON.parse(String(data)) as { id?: number; result?: { result?: { value?: unknown }; exceptionDetails?: unknown }; method?: string; params?: unknown };
+    if (news.method === 'Runtime.exceptionThrown') console.log('page error:', JSON.stringify(news.params).slice(0, 600));
+    if (news.id) waiting.get(news.id)?.(news.result?.exceptionDetails ? undefined : news.result?.result?.value);
+  });
+  const send = (method: string, params: object) =>
+    new Promise<unknown>((resolve) => {
+      waiting.set(++last, resolve);
+      socket.send(JSON.stringify({ id: last, method, params }));
+    });
+  void send('Runtime.enable', {});
+  const run = (expression: string) => send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true, userGesture: true });
+  await until(`the ${part} page is ready`, async () => run('typeof window.fromAndroid === "function"'));
+  /** Asks the Android side directly, next to what the page itself asks. */
+  const ask = async <T>(name: string, args: object = {}): Promise<T> => {
+    const answer = (await run(`new Promise((resolve) => {
+      const id = 1e9 + Math.floor(Math.random() * 1e6), usual = window.fromAndroid;
+      window.fromAndroid = (news) => { if (news.id !== id) return usual(news); window.fromAndroid = usual; resolve(JSON.stringify(news)); };
+      android.call(id, ${JSON.stringify(name)}, ${JSON.stringify(JSON.stringify(args))});
+    })`)) as string;
+    const { ok, value } = JSON.parse(answer) as { ok: boolean; value: T };
+    if (!ok) throw new Error(String(value));
+    return value;
+  };
+  const read = (at: string) => run(`document.querySelector(${JSON.stringify(at)})?.textContent ?? ''`) as Promise<string>;
+  const mode = () => run(`document.querySelector('.bar')?.dataset.mode`) as Promise<string>;
+  const click = (at: string) => run(`document.querySelector(${JSON.stringify(at)}).click()`);
+  return { run, ask, read, mode, click };
+}
+type Page = Awaited<ReturnType<typeof page>>;
+
+interface Asked {
+  messages: { role: string; content: unknown }[];
+  tools: { function: { name: string } }[];
+}
+/** What a model would answer. Each part of the screen is found by its words, as a model would. */
+function think({ messages, tools }: Asked): [name: string, args: object] {
+  if (tools.some(({ function: { name } }) => name === 'ready')) return ['ready', { number: 7 }];
+  const words = ({ content }: Asked['messages'][number]) => (typeof content === 'string' ? content : JSON.stringify(content));
+  const all = messages.map(words);
+  const task = all.find((text) => /^(?:search the settings|text ada)/i.test(text)) ?? '';
+  const screen = all.at(-1) ?? '';
+  if (tools.some(({ function: { name } }) => name === 'verdict')) return ['verdict', { missing: '', finished: true }];
+  const number = (label: RegExp) => Number(screen.split('\n').find((row) => label.test(row))?.match(/\[(\d+)\]/)?.[1]);
+  if (/^text/i.test(task)) {
+    if (/The person said no/.test(JSON.stringify(messages))) return ['give_up', { text: 'I left it.' }];
+    return ['act', { saying: 'Going home', confirm: 'Send "Hello" to Ada', actions: [{ do: 'keys', keys: 'home' }], finish: 'Sent to Ada.' }];
+  }
+  if (!/Settings/.test(screen.split('\n').slice(0, 6).join('\n'))) return ['act', { saying: 'Opening Settings', actions: [{ do: 'open', name: 'Settings' }] }];
+  const field = number(/\] edit /);
+  if (field) return /value=\\?"battery/i.test(screen) ? ['done', { text: 'Here is what I found.' }] : ['act', { saying: 'Typing battery', actions: [{ do: 'set', n: field, text: 'battery' }] }];
+  const open = number(/\] \w[\w ]* \\?"[^"]*search/i);
+  return open ? ['act', { saying: 'Opening the search', actions: [{ do: 'click', n: open }] }] : ['give_up', { text: `No search here: ${screen.slice(0, 1500)}` }];
+}
+const asked: Asked[] = [];
+const ai = Bun.serve({
+  port: AI,
+  hostname: '127.0.0.1',
+  async fetch(request) {
+    if (request.url.endsWith('/models')) return Response.json({ data: [{ id: 'played' }] });
+    const body = (await request.json()) as Asked;
+    asked.push(body);
+    const [name, args] = think(body);
+    return Response.json({ choices: [{ message: { content: null, tool_calls: [{ id: 'one', type: 'function', function: { name, arguments: JSON.stringify(args) } }] } }] });
+  },
+});
+
+/** Asks for something in the bar and waits for what comes of it. */
+async function want(bar: Page, words: string, ends = ['done', 'failed'], ms = 40_000) {
+  const from = performance.now();
+  await bar.run(`window.fromAndroid({ event: 'ask', value: ${JSON.stringify(words)} })`);
+  await sleep(50);
+  const mode = await until(`"${words}"`, async () => {
+    const now = await bar.mode();
+    return ends.includes(now) && now;
+  }, ms);
+  return { mode, text: await bar.read('.text'), ms: Math.round(performance.now() - from) };
+}
+const front = async () => /topResumedActivity=.*? ([\w.]+)\//.exec(await shell('dumpsys activity activities'))?.[1] ?? '';
+
+async function useThePhone() {
+  const settings = { ai: { from: 'own', name: 'Test', baseUrl: `http://127.0.0.1:${AI}`, model: 'played' }, key: 'placeholder' };
+  const home = await page('home');
+  await sleep(1_000);
+  await shoot('first');
+  await home.ask('save', { text: JSON.stringify(settings) });
+  check('what is kept comes back', (await home.ask<string>('load')) === JSON.stringify(settings));
+  await shell(`settings put secure enabled_accessibility_services ${APP}/${APP}.Hands && settings put secure accessibility_enabled 1`);
+  const bar = await page('bar');
+  await sleep(1_000);
+  await shoot('eyes');
+
+  const opened = await want(bar, 'open settings');
+  check('opens an app without any AI', opened.mode === 'done' && /settings/.test(await front()), opened);
+  check('without asking the AI', asked.length === 0, asked.length);
+  await shoot('opened');
+  const scrolled = await want(bar, 'scroll down');
+  check('scrolls', scrolled.mode === 'done', scrolled);
+
+  // Straight to Android, to see what it says and how long that takes
+  const time = async <T>(what: string, job: () => Promise<T>) => {
+    const all: number[] = [];
+    let result: T | undefined;
+    for (let i = 0; i < 5; i++) {
+      const from = performance.now();
+      result = await job();
+      all.push(performance.now() - from);
+      await sleep(400);
+    }
+    console.log(`TIME ${what}: ${Math.round(all.sort((a, b) => a - b)[2] ?? 0)} ms`);
+    return result as T;
+  };
+  const list = await time('list', () => bar.ask<{ app: string; things: { kind: string; text?: string }[] }>('look'));
+  check('lists what is there', list.app === 'Settings' && list.things.length > 10, list.app);
+  const picture = await time('picture', () => bar.ask<{ width: number; height: number; w: number; data: string }>('picture'));
+  check('takes a picture', picture.width > 300 && Math.max(picture.width, picture.height) <= 1280 && picture.data.length > 5_000, [picture.width, picture.height]);
+  await Bun.write('shots/phone-seen.jpg', Buffer.from(picture.data, 'base64'));
+
+  await want(bar, 'go home');
+  check('goes home', !/settings|argoai/.test(await front()), await front());
+  await shoot('home');
+
+  const found = await want(bar, 'search the settings for battery and tell me what is there');
+  check('does a task with the AI: opens, presses, types', found.mode === 'done' && /found/.test(found.text), found);
+  check('what was typed is really there', /battery/i.test(JSON.stringify(await bar.ask('look'))));
+  await shoot('typed');
+
+  const about = await want(bar, 'text Ada hello', ['confirm', 'done', 'failed']);
+  check('asks before it sends', about.mode === 'confirm' && /Send "Hello" to Ada\?/.test(about.text), about);
+  await shoot('asks');
+  const before = await front();
+  await bar.click('.no');
+  await until('it leaves that', async () => ['done', 'failed'].includes(await bar.mode()));
+  check('a no is a no', (await front()) === before, await front());
+
+  await bar.click('.close');
+  await sleep(800);
+  // The eyes are pressed by a finger, and what lies beside them stays free.
+  const why = await bar.ask<string | null>('listen');
+  console.log(`speech on this phone: ${why ?? 'there'}`);
+  await bar.ask('unlisten');
+}
+
+async function useTheComputer() {
+  const heard: ToComputer[] = [];
+  let now = REST;
+  let phones: Phones | undefined;
+  const session = new Session(
+    async (_, hooks) => {
+      hooks.event?.({ type: 'step', saying: 'Opening Mail', actions: [], thinkMs: 0 });
+      await sleep(1_500);
+      return { ok: true, text: (await hooks.confirm('Send the email to Ada')) ? 'It is on its way.' : 'I left it.', steps: 1 };
+    },
+    (state) => {
+      now = state;
+      phones?.send({ type: 'state', state });
+    },
+  );
+  const secret = crypto.getRandomValues(new Uint8Array(32));
+  const open = await letPhonesIn({ secret, port: LINK, name: 'Study' }, {
+    change: () => phones?.send({ type: 'state', state: now }),
+    message(message) {
+      heard.push(message);
+      if (message.type === 'submit') session.submit(message.text);
+      if (message.type === 'confirm' && message.about === now.text) session.confirm(message.yes);
+    },
+  });
+  phones = open;
+  // A virtual phone knows the machine it runs on by this number.
+  const code = `argodive:1.${Buffer.from(JSON.stringify(['Study', [`10.0.2.2:${open.port}`], Buffer.from(secret).toString('base64')])).toString('base64')}`;
+  await shell(`am start -n ${APP}/.Home`);
+  let home = await page('home');
+  await home.ask('save', { text: JSON.stringify({ computer: code }) });
+  await home.run('location.reload()');
+  await sleep(500);
+  home = await page('home');
+  await until('the phone finds the computer', async () => open.connected === 1);
+  await until('the page says so', async () => (await home.run(`document.querySelector('.home').dataset.link`)) === 'near');
+  await sleep(500);
+  await shoot('computer');
+  await home.run(`(() => { const field = document.querySelector('textarea'); field.value = 'email Ada that I am late'; field.dispatchEvent(new Event('input')); document.querySelector('.send').click(); })()`);
+  await until('the computer asks through the phone', async () => (await home.mode()) === 'confirm');
+  await sleep(400);
+  await shoot('computer-asks');
+  await home.click('.yes');
+  await until('the computer has done it', async () => (await home.mode()) === 'done');
+  check('the computer was told what was said and agreed', JSON.stringify(heard.filter(({ type }) => type !== 'look')) === JSON.stringify([{ type: 'submit', text: 'email Ada that I am late' }, { type: 'confirm', yes: true, about: 'Send the email to Ada?' }]), heard);
+  await shoot('computer-done');
+  open.close();
+  await until('the phone notices that the computer has gone', async () => (await home.run(`document.querySelector('.home').dataset.link`)) === 'far');
+}
+
+await adb('install', '-r', '-g', process.argv[2] ?? 'android/app/build/outputs/apk/debug/app-debug.apk');
+await adb('reverse', `tcp:${AI}`, `tcp:${AI}`);
+await shell(`am start -n ${APP}/.Home`);
+for (const [name, part] of [['phone', useThePhone], ['computer', useTheComputer]] as const) {
+  try {
+    await part();
+  } catch (error) {
+    check(name, false, (error as Error).message);
+    await shoot(`${name}-wrong`).catch(() => {});
+  }
+}
+await Bun.write('shots/phone-log.txt', await adb('logcat', '-d', '-t', '3000'));
+void ai.stop(true);
+console.log(process.exitCode ? 'FAILED' : 'PASSED');
+process.exit();

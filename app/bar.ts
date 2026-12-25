@@ -5,6 +5,7 @@ import type { Mic } from './mic.ts';
 import { REST, SETTINGS } from './state.ts';
 import type { BarBridge, BarState, Settings, Spot } from './state.ts';
 import { createVoice } from './voice.ts';
+import type { Voice } from './voice.ts';
 
 const ICONS = {
   mic: '<rect x="9" y="3.5" width="6" height="11" rx="3"/><path d="M5.8 11.5a6.2 6.2 0 0 0 12.4 0M12 17.7v3"/>',
@@ -21,6 +22,8 @@ export interface BarOptions {
   bridge: BarBridge;
   /** Replaced in the preview, where there is no microphone. */
   mic?: typeof startMic;
+  /** Replaced on a phone, where a page cannot speak. */
+  voice?: Voice;
 }
 
 /** The label of the button that agrees: "Send the email to Ada" is agreed to with "Send". */
@@ -38,7 +41,7 @@ function hint(state: BarState): string {
   return 'What do you want done?';
 }
 
-export function mountBar(host: HTMLElement, { bridge, mic: openMic = startMic }: BarOptions) {
+export function mountBar(host: HTMLElement, { bridge, mic: openMic = startMic, voice = createVoice() }: BarOptions) {
   host.innerHTML = `
     <div class="bar" data-mode="rest" data-spot="bottom">
       <form class="head">
@@ -72,7 +75,6 @@ export function mountBar(host: HTMLElement, { bridge, mic: openMic = startMic }:
   const input = $<HTMLTextAreaElement>('textarea');
   const steps = $('.steps');
   const eyes = createEyes(face);
-  const voice = createVoice();
   let state: BarState = REST;
   let settings: Settings = SETTINGS;
   let mic: Mic | null = null;

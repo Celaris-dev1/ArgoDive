@@ -4,7 +4,10 @@ import type { Line, Pipe } from '../src/link.ts';
 
 type Bytes = Uint8Array<ArrayBuffer>;
 const secret = () => crypto.getRandomValues(new Uint8Array(32));
-const settled = () => Bun.sleep(30);
+/** Until both sides have heard this much, however busy the machine is. */
+async function settled(heard: { computer: unknown[]; phone: unknown[] }, computer: number, phone: number) {
+  while (heard.computer.length < computer || heard.phone.length < phone) await Bun.sleep(5);
+}
 
 /** Both ends, with somebody in the middle who sees and may change everything. */
 async function pair(one: Bytes, two: Bytes, between = (bytes: Bytes): Bytes[] => [bytes]) {
@@ -24,7 +27,7 @@ async function pair(one: Bytes, two: Bytes, between = (bytes: Bytes): Bytes[] =>
   ends.computer = line('computer', one, pipe('phone'), on('computer'));
   ends.phone = line('phone', two, pipe('computer'), on('phone'));
   for (const give of waiting) give();
-  await settled();
+  await settled(heard, 1, 1);
   return { heard, carried, computer: ends.computer, phone: ends.phone };
 }
 
@@ -34,7 +37,7 @@ test('a phone with the key is let in, and nobody in between can read what is sai
   phone.send({ type: 'submit', text: 'open my notes' });
   phone.send({ type: 'stop' });
   computer.send({ type: 'state', state: { text: 'Looking' } });
-  await settled();
+  await settled(heard, 3, 2);
   expect(heard).toEqual({ computer: ['open', { type: 'submit', text: 'open my notes' }, { type: 'stop' }], phone: ['open', { type: 'state', state: { text: 'Looking' } }] });
   expect(carried.map((bytes) => new TextDecoder().decode(bytes)).join()).not.toMatch(/notes|Looking|here/);
 });
@@ -43,7 +46,6 @@ test('without the key nothing is said and nothing is heard', async () => {
   const { heard, computer, phone } = await pair(secret(), secret());
   phone.send({ type: 'submit', text: 'let me in' });
   computer.send({ type: 'state', state: 'private' });
-  await settled();
   expect(heard).toEqual({ computer: ['closed'], phone: ['closed'] });
 });
 
@@ -52,13 +54,14 @@ test('a message that was changed, repeated or kept back ends the line', async ()
   const tricks: ((bytes: Bytes) => Bytes[])[] = [(bytes) => [bytes.map((byte, i) => (i === 3 ? byte ^ 1 : byte))], (bytes) => [bytes, bytes], () => []];
   for (const trick of tricks) {
     let on = false;
-    const { heard, phone } = await pair(key, key, (bytes) => (on ? trick(bytes) : [bytes]));
+    const { heard, carried, phone } = await pair(key, key, (bytes) => (on ? trick(bytes) : [bytes]));
     on = true;
+    const before = carried.length;
     phone.send('first');
-    await settled();
+    while (carried.length === before) await Bun.sleep(5);
     on = false;
     phone.send('second');
-    await settled();
+    while (heard.computer.at(-1) !== 'closed') await Bun.sleep(5);
     expect(heard.computer).not.toContain('second');
     expect(heard.computer.at(-1)).toBe('closed');
   }

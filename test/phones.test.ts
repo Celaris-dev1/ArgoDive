@@ -7,6 +7,10 @@ import { cutter, framed, fromCode, line } from '../src/link.ts';
 
 let open: Phones | undefined;
 afterEach(() => open?.close());
+/** Waits for what must happen; the test runs out of time when it does not. */
+async function until(so: () => boolean) {
+  while (!so()) await Bun.sleep(5);
+}
 const secret = () => crypto.getRandomValues(new Uint8Array(32));
 
 function phone(port: number, key: Uint8Array<ArrayBuffer>) {
@@ -24,16 +28,15 @@ test('a phone with the code is greeted, follows along and gives orders; one with
   open = here;
   expect(fromCode(here.code())).toMatchObject({ name: 'Study', secret: key });
   const [mine, strange] = [phone(here.port, key), phone(here.port, secret())];
-  await Bun.sleep(150);
-  expect(here.connected).toBe(1);
+  await until(() => here.connected === 1 && mine.heard.length === 2 && strange.heard.length === 1);
   here.send({ type: 'state', state: { ...REST, mode: 'working', text: 'Looking' } });
   mine.talk.send({ type: 'submit', text: 'open my notes' });
-  await Bun.sleep(80);
+  await until(() => mine.heard.length === 3 && got.length === 1);
   expect(mine.heard).toMatchObject(['open', { type: 'hello', name: 'Study' }, { type: 'state', state: { text: 'Looking' } }]);
   expect(strange.heard).toEqual(['closed']);
   expect(got).toEqual([{ type: 'submit', text: 'open my notes' }]);
   mine.socket.destroy();
-  await Bun.sleep(80);
+  await until(() => here.connected === 0);
   expect([here.connected, changes]).toEqual([0, 2]);
 });
 

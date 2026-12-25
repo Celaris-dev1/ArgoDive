@@ -905,6 +905,8 @@ export class Screen {
       windows.find((w) => w.title.toLowerCase().includes(wanted) || w.app.toLowerCase().includes(wanted)) ??
       // Models often repeat the whole row they were shown: "title (app)".
       windows.find((w) => `${w.title || w.app} (${w.app})`.toLowerCase() === wanted);
+    // On a phone every other app is out of sight, and opening it is how one goes there.
+    if (!found && process.platform === 'android') return this.open(title, new Set(windows.map(({ id }) => id)), signal);
     if (!found) throw new DriverError(`No open window matches "${title}"; it may be closed already.`);
     this.use(found);
   }

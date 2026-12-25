@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="name">Argo Dive</string>
+    <string name="hands">Dive does what you ask in your apps: it reads the screen, taps and types. It only does so while it works on something you asked for, and it asks before it sends, pays or deletes. What is on the screen then goes to the AI you chose.</string>
+    <style name="Plain" parent="@android:style/Theme.DeviceDefault.Light.NoActionBar">
+        <item name="android:windowBackground">@android:color/white</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightNavigationBar">true</item>
+        <item name="android:statusBarColor">@android:color/white</item>
+        <item name="android:navigationBarColor">@android:color/white</item>
+    </style>
+</resources>
