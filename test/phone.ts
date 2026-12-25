@@ -285,8 +285,10 @@ async function speak(words: string) {
     // It takes them at the pace of a microphone, and waits for one to be on.
     if (!stream.write(Buffer.concat([head, packet]))) await Promise.race([new Promise((resolve) => stream.once('drain', resolve)), over]);
   }
+  // What it has not played yet is lost when this ends.
+  await Promise.race([over, sleep((sound.length / 2 / rate) * 1_000 + 500)]);
   stream.end();
-  await Promise.race([over, sleep(10_000)]);
+  await Promise.race([over, sleep(3_000)]);
   line.close();
 }
 
