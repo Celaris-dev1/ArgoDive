@@ -341,6 +341,8 @@ async function useTheComputer() {
 }
 
 await adb('install', '-r', '-g', process.argv[2] ?? 'android/app/build/outputs/apk/debug/app-debug.apk');
+// A slow machine's own home screen can stop answering, and the notice about it would cover everything.
+await shell('settings put global hide_error_dialogs 1');
 await adb('reverse', `tcp:${AI}`, `tcp:${AI}`);
 await startApp();
 for (const [name, part] of [['phone', useThePhone], ['computer', useTheComputer]] as const) {

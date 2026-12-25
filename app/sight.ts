@@ -30,8 +30,6 @@ export async function watch({ x, y, w, h }: Watched, started: () => void, seen: 
   });
 }
 
-/** How long it takes until the pointer is where it was sent. Moving things are led by this much, and by how late the picture came. */
-const LEAD_MS = 14;
 /** A picture later than this is not worth guessing from. */
 const LATEST_MS = 250;
 const STILL_MS = 50;
@@ -49,7 +47,8 @@ export async function follow(thing: Watched, within: Watched, clock: Clock, star
   let apart = 16;
   const tell = (taken: number) => {
     looked = performance.now();
-    const spot = latest && tracker?.find(latest, taken, looked - taken + LEAD_MS);
+    // The pointer stays there until the next picture, so it goes to where the thing is halfway.
+    const spot = latest && tracker?.find(latest, taken, looked - taken + apart / 2);
     if (!latest || !spot) return;
     const inside = (part: number) => Math.min(Math.max(part, 0), 1);
     seen({ x: within.x + inside(spot.x / latest.width) * within.w, y: within.y + inside(spot.y / latest.height) * within.h });
@@ -60,8 +59,8 @@ export async function follow(thing: Watched, within: Watched, clock: Clock, star
     const { displayWidth, displayHeight, timestamp } = frame;
     const now = performance.now();
     const late = now - (timestamp / 1000 - clock.ran + clock.at - performance.timeOrigin);
-    // Not every computer says when it was.
-    const taken = now - (late > 0 && late < LATEST_MS ? late : 16);
+    // Not every computer says when it was; on average it is half as old as the pictures are apart.
+    const taken = now - (late < LATEST_MS ? Math.max(late, apart / 2) : apart / 2);
     if (Math.random() < 0.02) console.log('LATE', Math.round(late), 'apart', Math.round(apart));
     if (now - came < LATEST_MS) apart = apart * 0.8 + (now - came) * 0.2;
     came = now;

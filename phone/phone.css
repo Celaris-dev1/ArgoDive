@@ -259,3 +259,11 @@ body > .bar[data-mode='rest'] .visor {
 body > .bar[data-mode='rest'] .head .face {
   margin: 0;
 }
+/* What went wrong keeps its own line: next to a button there is no room for it. */
+body > .bar[data-mode='failed'] .visor {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+body > .bar[data-mode='failed'] .body {
+  flex-basis: 200px;
+}
