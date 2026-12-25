@@ -1,6 +1,6 @@
 /** The desktop app: a small bar at the bottom of the screen and a see-through layer for drawing. */
-import { app, BrowserWindow, globalShortcut, ipcMain, Menu, nativeImage, screen as displays, session as web, shell, Tray, utilityProcess } from 'electron';
-import type { UtilityProcess } from 'electron';
+import { app, BrowserWindow, desktopCapturer, globalShortcut, ipcMain, Menu, nativeImage, nativeTheme, net, screen as displays, session as web, shell, systemPreferences, Tray, utilityProcess } from 'electron';
+import type { BrowserWindowConstructorOptions, UtilityProcess } from 'electron';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
@@ -11,15 +11,18 @@ import type { Head } from '../src/engine.ts';
 import { makeFolder, rightPath } from '../src/folders.ts';
 import { ensureDriver } from '../src/install.ts';
 import { complete } from '../src/instant.ts';
-import { connect } from '../src/model.ts';
+import { connect, noAI } from '../src/model.ts';
+import type { Ask } from '../src/model.ts';
+import { numberSaid, wantsNumbers } from '../src/numbers.ts';
+import { address, local, models, own, tryOut, whose } from '../src/providers.ts';
 import { Screen } from '../src/screen.ts';
 import type { Action, Picture, Rect } from '../src/screen.ts';
 import { ensureSpeech } from '../src/speech.ts';
 import type { FromEars, ToEars } from './ears.ts';
-import { checkInvite, forgetInvite, loadInvite, saveInvite, tidy } from './invite.ts';
+import { checkInvite, forgetSecret, loadSecret, saveSecret, tidy } from './secrets.ts';
 import { Session } from './session.ts';
 import { SETTINGS, SPOTS } from './state.ts';
-import type { Drawing, Settings, Spot, Voice, WelcomeBridge } from './state.ts';
+import type { Access, AI, AiBridge, Care, Drawing, Service, Settings, Spot, Voice, WelcomeBridge } from './state.ts';
 import { keepUpdated } from './update.ts';
 
 const GATEWAY = process.env.DIVE_BASE_URL || 'https://argoai.top/dive/v1';
@@ -30,6 +33,9 @@ const BAR = { width: 580, height: 420 };
 const STILL_MS = 1_400;
 /** An answer usually takes a second or two; after this long the connection is taken for lost. */
 const LOST_MS = 9_000;
+/** The person's own AI answers in under a second when all is well, so a lost request is noticed sooner. */
+const OWN_LOST_MS = 2_500;
+const CARES: Care[] = ['risky', 'all', 'show'];
 /** A screen looked at longer ago than this may have changed. */
 const STALE_MS = 4_000;
 /** How long the robot takes to slide off the edge. */
@@ -38,6 +44,12 @@ const MIC_PAGE: Partial<Record<NodeJS.Platform, string>> = {
   win32: 'ms-settings:privacy-microphone',
   darwin: 'x-apple.systempreferences:com.apple.preference.security?Privacy_Microphone',
 };
+const ACCESS_PAGE: Record<keyof Access, string> = {
+  see: 'x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture',
+  use: 'x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility',
+};
+/** The browser's own way to the internet: it keeps connections open and follows the computer's proxy settings. */
+const send = (url: string, init: RequestInit) => net.fetch(url, init);
 const here = import.meta.dirname;
 const home = process.env.DIVE_HOME || join(homedir(), '.argo-dive');
 /** A screen full of photos is several times lighter this way, which is most of the wait on slow internet. */
@@ -47,18 +59,21 @@ function lighten(full: Picture): Picture {
 }
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
-function loadSettings(): Settings {
+function loadSettings(): Partial<Settings> {
   try {
-    const saved = { ...SETTINGS, ...(JSON.parse(readFileSync(join(home, 'settings.json'), 'utf8')) as Partial<Settings>) };
-    return SPOTS.includes(saved.spot) ? saved : { ...saved, spot: SETTINGS.spot };
+    const { spot, ...saved } = JSON.parse(readFileSync(join(home, 'settings.json'), 'utf8')) as Partial<Settings>;
+    return spot && SPOTS.includes(spot) ? { ...saved, spot } : saved;
   } catch {
-    return SETTINGS;
+    return {};
   }
 }
 
 export async function start() {
-  let settings = loadSettings();
-  let key = process.env.DIVE_API_KEY || (await loadInvite(home));
+  nativeTheme.themeSource = 'light';
+  let invite = process.env.DIVE_API_KEY || (await loadSecret(home, 'invite'));
+  let key = await loadSecret(home, 'key');
+  // People who came in with a code before there was a choice keep Argo's AI.
+  let settings: Settings = { ...SETTINGS, ...(invite ? { ai: { from: 'argo' } } : {}), ...loadSettings() };
   function keep(change: Partial<Settings>) {
     settings = { ...settings, ...change };
     mkdirSync(home, { recursive: true });
@@ -78,6 +93,8 @@ export async function start() {
     hasShadow: false,
     alwaysOnTop: true,
     show: false,
+    // On a Mac this lets the person type to Dive while their own app stays the one in use.
+    ...(process.platform === 'darwin' ? { type: 'panel' } : {}),
     webPreferences: { preload: join(here, 'preload.cjs'), backgroundThrottling: false },
   } as const;
   const bar = new BrowserWindow({ ...look, ...BAR, title: 'Argo Dive' });
@@ -192,13 +209,26 @@ export async function start() {
     if (on) globalShortcut.register('Escape', () => session.escape());
   }
 
-  const view = (driver: Driver) => new Screen(driver, undefined, { pid: process.pid, aside, lighten, about: folders, rightPath: (text) => rightPath(text, at, existsSync), makeFolder: (path) => makeFolder(path, places, app.getPath('home')) });
-  const model = () =>
-    connect(
+  const view = (driver: Driver) => new Screen(driver, undefined, { pid: process.pid, aside, lighten, about: settings.notes ? `${folders}\nThe person asked you to always keep this in mind: ${settings.notes}` : folders, isPrivate, rightPath: (text) => rightPath(text, at, existsSync), makeFolder: (path) => makeFolder(path, places, app.getPath('home')) });
+  const isPrivate = (name: string) => {
+    const app = name.toLowerCase();
+    return settings.hidden.toLowerCase().split(',').some((each) => each.trim() !== '' && app.includes(each.trim()));
+  };
+  function model(): Ask {
+    const { ai } = settings;
+    if (ai.from === 'own') return connect(own(ai.baseUrl, key, ai.model, send), OWN_LOST_MS);
+    if (ai.from === 'none' || !invite) return noAI;
+    return connect(
       // The gateway picks the quickest AI itself; asking again is only for a connection that got lost.
-      { baseUrl: GATEWAY, apiKey: key, models: process.env.DIVE_MODEL?.split(',') ?? ['argo-dive', 'argo-dive'] },
+      { baseUrl: GATEWAY, apiKey: invite, effort: 'low', models: process.env.DIVE_MODEL?.split(',') ?? ['argo-dive', 'argo-dive'], send },
       process.env.DIVE_MODEL ? undefined : LOST_MS,
     );
+  }
+  /** Shaking hands with the service takes a few round trips, so that happens while the person is still talking. */
+  function warm() {
+    const { ai } = settings;
+    if (ai.from !== 'none') web.defaultSession.preconnect({ url: ai.from === 'own' ? ai.baseUrl : GATEWAY, numSockets: 2 });
+  }
   /** Without the person's name in it: Windows fills that in itself. */
   const at = (name: 'desktop' | 'documents' | 'downloads') => app.getPath(name).replace(app.getPath('home'), process.platform === 'win32' ? '%USERPROFILE%' : '~');
   const places = { desktop: app.getPath('desktop'), documents: app.getPath('documents'), downloads: app.getPath('downloads') };
@@ -227,6 +257,11 @@ export async function start() {
           model(),
           {
             ...hooks,
+            care: settings.care,
+            numbers(items) {
+              hooks.numbers?.(items);
+              draw({ type: 'numbers', items: items.map(({ n, at }) => ({ n, at: onOverlay(at) })) });
+            },
             mark(marks) {
               hooks.mark?.(marks);
               draw({
@@ -272,19 +307,21 @@ export async function start() {
     (action) => {
       if (current) point(current, action, true);
     },
+    () => settings.stay,
   );
 
   /** A short pause is enough to begin looking and thinking; only a longer one ends the request. */
   function paused(words: string, over: boolean) {
     if (guide) return over && guide.webContents.send('over');
     const past = session.ahead();
-    if (over || (past && complete(words))) return bar.webContents.send('over');
+    const number = past?.at(-1)?.numbers && numberSaid(words) !== undefined;
+    if (over || (past && (complete(words) || wantsNumbers(words) || number))) return bar.webContents.send('over');
     if (!past || !settings.autoSend || head?.task === words) return;
     void control().then((driver) => {
       if (!session.ahead()) return;
       const stop = new AbortController();
       head?.stop.abort();
-      head = { ...headStart(words, view(driver), model(), { mark: true }, stop.signal, past), stop, at: Date.now() };
+      head = { ...headStart(words, view(driver), model(), { mark: true, care: settings.care }, stop.signal, past), stop, at: Date.now() };
     }).catch(() => {});
   }
 
@@ -355,7 +392,8 @@ export async function start() {
       guide.webContents.send('called');
       return;
     }
-    if (!key || !settings.welcomed) return welcome();
+    if (!settings.welcomed) return welcome();
+    warm();
     if (!current) settle();
     bar.show();
     bar.focus();
@@ -394,9 +432,15 @@ export async function start() {
     session.close();
   });
   fromBar('again', () => session.again());
-  fromBar('reading', (on: boolean) => session.reading(on === true));
+  fromBar('reading', (on: boolean) => {
+    session.reading(on === true);
+    if (process.platform === 'darwin') bar.setIgnoreMouseEvents(on !== true, { forward: true });
+  });
+  // Elsewhere the window is cut to what is drawn; on a Mac clicks pass through until the pointer is on the bar.
+  if (process.platform === 'darwin') bar.setIgnoreMouseEvents(true, { forward: true });
   fromBar('deaf', (why: unknown) => session.deaf(why === 'blocked' ? 'blocked' : 'missing'));
   fromBar('allow-mic', allowMic);
+  fromBar('choose-ai', openSettings);
   fromBar('drag', (dx: number, dy: number, drop: boolean) => {
     const from = corner(spot);
     const [x, y] = [Math.round(from.x + Number(dx)), Math.round(from.y + Number(dy))];
@@ -424,46 +468,43 @@ export async function start() {
     if (event.sender === overlay.webContents) overlay.setIgnoreMouseEvents(on !== true, { forward: true });
   });
 
+  /** The windows that open are one white page: only the buttons that close them belong to the computer. */
+  const page = {
+    useContentSize: true,
+    resizable: false,
+    maximizable: false,
+    fullscreenable: false,
+    autoHideMenuBar: true,
+    title: 'Argo Dive',
+    backgroundColor: '#ffffff',
+    titleBarStyle: 'hidden',
+    titleBarOverlay: process.platform === 'darwin' ? true : { color: '#ffffff', symbolColor: '#525252', height: 40 },
+    webPreferences: { preload: join(here, 'preload.cjs') },
+  } satisfies BrowserWindowConstructorOptions;
+  function openPage(size: { width: number; height: number }, hash: string): BrowserWindow {
+    const window = new BrowserWindow({ ...page, ...size });
+    window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+    window.webContents.on('will-navigate', (event) => event.preventDefault());
+    void window.loadFile(join(here, 'page.html'), { hash });
+    return window;
+  }
+
   /** The introduction, and the only way in: nothing runs until it has been through. */
   function welcome() {
     if (guide) return guide.focus();
     session.close();
-    const window = new BrowserWindow({
-      width: 780,
-      height: 540,
-      useContentSize: true,
-      resizable: false,
-      maximizable: false,
-      fullscreenable: false,
-      autoHideMenuBar: true,
-      title: 'Argo Dive',
-      backgroundColor: '#fffaf4',
-      webPreferences: { preload: join(here, 'preload.cjs') },
-    });
+    const window = openPage({ width: 780, height: 560 }, 'welcome');
     guide = window;
     bar.hide();
-    window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
-    window.webContents.on('will-navigate', (event) => event.preventDefault());
     window.on('closed', () => {
       guide = null;
-      if (key) bar.showInactive();
-      // Closed early by someone who is already let in: they have seen enough.
-      if (key && !settings.welcomed) keep({ welcomed: true });
+      if (settings.welcomed) bar.showInactive();
     });
-    void window.loadFile(join(here, 'page.html'), { hash: 'welcome' });
   }
   const guided: { [K in keyof WelcomeBridge]?: (...args: never[]) => unknown } = {
-    load: () => ({ letIn: Boolean(key), settings }),
-    letIn: async (typed: string) => {
-      const code = tidy(String(typed));
-      const answer = await checkInvite(GATEWAY, code);
-      if (answer !== 'good') return answer;
-      key = code;
-      await saveInvite(home, code).catch(() => {});
-      void listen().catch(() => {});
-      return answer;
-    },
-    getCode: () => void shell.openExternal(PAGE),
+    load: () => ({ ai: settings.ai, invited: Boolean(invite), settings }),
+    access: () => access(),
+    allow: (what: unknown) => allow(what === 'see' ? 'see' : 'use'),
     talk: () => {
       talk();
       return listen().then(() => true, () => false);
@@ -473,7 +514,6 @@ export async function start() {
     allowMic,
     voice: (voice: unknown) => useVoice(voice === 'large' ? 'large' : 'small', (part) => guide?.webContents.send('loading', part)),
     finish: (task: string) => {
-      if (!key) return;
       keep({ welcomed: true });
       guide?.close();
       settle();
@@ -485,34 +525,87 @@ export async function start() {
     event.sender === guide?.webContents ? guided[name]?.(...(args as never[])) : undefined,
   );
 
+  /** What a Mac lets Dive do. Other computers do not ask. */
+  function access(): Access {
+    if (process.platform !== 'darwin') return { see: true, use: true };
+    return { see: systemPreferences.getMediaAccessStatus('screen') === 'granted', use: systemPreferences.isTrustedAccessibilityClient(false) };
+  }
+  /** Asking puts Dive on the Mac's list; the person turns it on there. */
+  async function allow(what: keyof Access) {
+    if (process.platform !== 'darwin') return;
+    if (what === 'use') systemPreferences.isTrustedAccessibilityClient(true);
+    else await desktopCapturer.getSources({ types: ['screen'], thumbnailSize: { width: 1, height: 1 } }).catch(() => {});
+    await shell.openExternal(ACCESS_PAGE[what]);
+  }
+
+  function choose(ai: AI) {
+    keep({ ai });
+    warm();
+    void listen().catch(() => {});
+  }
+  /** The key that is kept only ever goes to the service it was given for. */
+  const keyFor = (typed: string, baseUrl: string) => typed.trim() || (settings.ai.from === 'own' && settings.ai.baseUrl === baseUrl ? key : '');
+  const say = (error: unknown) => ({ wrong: error instanceof Error && !/fetch|net::|ERR_/i.test(error.message) ? error.message : "I couldn't reach it. Check the address and your internet." });
+  const thinking: { [K in keyof AiBridge]: (...args: never[]) => unknown } = {
+    find: async (typed: string, at: string) => {
+      const known = String(at) ? undefined : (whose(String(typed)) ?? (String(typed).trim() ? undefined : settings.ai.from === 'own' ? settings.ai : undefined));
+      const baseUrl = known?.baseUrl ?? address(String(at));
+      if (!baseUrl) return String(at) ? { wrong: "That address doesn't look right." } : { needs: 'address' };
+      try {
+        const names = await models(baseUrl, keyFor(String(typed), baseUrl), send);
+        return names.length > 0 ? { name: known?.name ?? new URL(baseUrl).hostname, baseUrl, models: names } : { wrong: 'It has no models that fit.' };
+      } catch (error) {
+        return say(error);
+      }
+    },
+    local: () => local(send),
+    use: async (service: Service, typed: string, name: string) => {
+      const baseUrl = address(String(service.baseUrl));
+      if (!baseUrl) return { wrong: "That address doesn't look right." };
+      const using = keyFor(String(typed), baseUrl);
+      try {
+        const ms = await tryOut(own(baseUrl, using, String(name), send));
+        key = using;
+        if (using) await saveSecret(home, 'key', using).catch(() => {});
+        else forgetSecret(home, 'key');
+        choose({ from: 'own', name: String(service.name), baseUrl, model: String(name) });
+        return { ms };
+      } catch (error) {
+        return say(error);
+      }
+    },
+    letIn: async (typed: string) => {
+      const code = tidy(String(typed)) || invite;
+      const answer = await checkInvite(GATEWAY, code);
+      if (answer !== 'good') return answer;
+      if (code !== invite) await saveSecret(home, 'invite', code).catch(() => {});
+      invite = code;
+      choose({ from: 'argo' });
+      return answer;
+    },
+    getCode: () => void shell.openExternal(PAGE),
+  };
+  ipcMain.handle('ai', (event, name: keyof AiBridge, ...args) =>
+    event.sender === guide?.webContents || event.sender === panel?.webContents ? thinking[name]?.(...(args as never[])) : undefined,
+  );
+
   let panel: BrowserWindow | null = null;
   function openSettings() {
     if (panel) return panel.focus();
-    panel = new BrowserWindow({
-      width: 420,
-      height: 527,
-      useContentSize: true,
-      resizable: false,
-      maximizable: false,
-      fullscreenable: false,
-      autoHideMenuBar: true,
-      title: 'Argo Dive',
-      backgroundColor: '#15151c',
-      webPreferences: { preload: join(here, 'preload.cjs') },
-    });
-    panel.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+    panel = openPage({ width: 720, height: 540 }, 'settings');
     panel.on('closed', () => {
       panel = null;
     });
-    void panel.loadFile(join(here, 'page.html'), { hash: 'settings' });
   }
   ipcMain.handle('settings', (event) =>
-    event.sender === panel?.webContents ? { ...settings, atLogin: app.getLoginItemSettings().openAtLogin } : null,
+    event.sender === panel?.webContents ? { ...settings, invited: Boolean(invite), atLogin: app.getLoginItemSettings().openAtLogin } : null,
   );
   ipcMain.handle('save', (event, change: Partial<Settings & { atLogin: boolean }>) => {
     if (event.sender !== panel?.webContents) return false;
     if (typeof change.atLogin === 'boolean') app.setLoginItemSettings({ openAtLogin: change.atLogin });
-    if (typeof change.autoSend === 'boolean') keep({ autoSend: change.autoSend });
+    for (const name of ['autoSend', 'stay', 'speak'] as const) if (typeof change[name] === 'boolean') keep({ [name]: change[name] });
+    for (const name of ['hidden', 'notes'] as const) if (typeof change[name] === 'string') keep({ [name]: change[name].trim().slice(0, 2000) });
+    if (change.care && CARES.includes(change.care)) keep({ care: change.care });
     if (change.voice === 'small' || change.voice === 'large') return useVoice(change.voice, (part) => panel?.webContents.send('loading', part));
     if (typeof change.microphone === 'string') keep({ microphone: change.microphone });
     if (typeof change.shortcut !== 'string') return true;
@@ -531,7 +624,7 @@ export async function start() {
   displays.on('display-metrics-changed', settle);
   await Promise.all([bar.loadFile(join(here, 'page.html')), overlay.loadFile(join(here, 'page.html'), { hash: 'overlay' })]);
 
-  const tray = new Tray(nativeImage.createFromPath(join(here, 'tray.png')));
+  const tray = new Tray(nativeImage.createFromPath(join(here, process.platform === 'darwin' ? 'trayTemplate.png' : 'tray.png')));
   tray.setToolTip('Argo Dive');
   let newer = false;
   const restart = keepUpdated(
@@ -549,7 +642,7 @@ export async function start() {
         { label: 'Settings', click: openSettings },
         { label: 'Give feedback', click: () => void shell.openExternal(FEEDBACK) },
         { type: 'separator' },
-        ...(newer ? [{ label: 'Restart to update', click: restart }] : []),
+        ...(newer ? [{ label: process.platform === 'darwin' ? 'Get the new version' : 'Restart to update', click: restart }] : []),
         { label: 'Quit', role: 'quit' as const },
       ]),
     );
@@ -567,7 +660,7 @@ export async function start() {
   bar.webContents.send('settings', settings);
   put(settings.spot);
   session.close();
-  if (!key || !settings.welcomed) welcome();
+  if (!settings.welcomed) welcome();
   app.on('second-instance', open);
   app.on('will-quit', () => {
     globalShortcut.unregisterAll();
@@ -575,11 +668,12 @@ export async function start() {
   });
   // Ready before the first request, so it does not wait for this.
   void control().catch(() => {});
-  if (key) void listen().catch(() => {});
+  if (settings.welcomed) void listen().catch(() => {});
   // A code that was taken back is asked for again.
-  if (key && !process.env.DIVE_API_KEY && (await checkInvite(GATEWAY, key)) === 'bad') {
-    key = '';
-    forgetInvite(home);
-    welcome();
+  if (settings.ai.from === 'argo' && invite && !process.env.DIVE_API_KEY && (await checkInvite(GATEWAY, invite)) === 'bad') {
+    invite = '';
+    forgetSecret(home, 'invite');
+    keep({ ai: { from: 'none' } });
+    if (settings.welcomed) openSettings();
   }
 }

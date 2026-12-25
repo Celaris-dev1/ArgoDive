@@ -1,0 +1,53 @@
+.ai {
+  border: 1px solid var(--line);
+  border-radius: 14px;
+}
+.way + .way:not([hidden]) {
+  border-top: 1px solid var(--line);
+}
+.way label {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+  padding: 12px 16px;
+  cursor: pointer;
+}
+.way b {
+  font-weight: 500;
+}
+.way small {
+  display: block;
+  font-size: 13px;
+  color: var(--ink-3);
+}
+.way .more {
+  display: none;
+  padding: 0 16px 14px 46px;
+}
+.way.on .more {
+  display: grid;
+  gap: 8px;
+  justify-items: start;
+}
+.way .pair {
+  display: flex;
+  gap: 8px;
+  width: 100%;
+}
+.page .way [hidden],
+.way[hidden] {
+  display: none;
+}
+.way.in :is(.pair, .code) {
+  display: none;
+}
+.way .wrong {
+  font-size: 13px;
+  color: var(--bad);
+}
+.way .wrong.good {
+  color: var(--ink-2);
+}
+.way .wrong:empty {
+  display: none;
+}

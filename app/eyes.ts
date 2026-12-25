@@ -5,6 +5,8 @@ export interface Eyes {
   mood(mood: Mood): void;
   /** Each value runs from -1 to 1. */
   look(x: number, y: number): void;
+  /** Follows the pointer on the page. */
+  follow(x: number, y: number): void;
   /** How loud the person is, 0 to 1. */
   voice(level: number): void;
 }
@@ -48,6 +50,12 @@ export function createEyes(host: HTMLElement): Eyes {
     },
     look(x, y) {
       if (now === 'working') gaze.style.transform = `translate(${x * 6}px, ${y * 3}px)`;
+    },
+    follow(x, y) {
+      if (now === 'listening' || still.matches) return;
+      const { left, top, width, height } = host.getBoundingClientRect();
+      const lean = (by: number, most: number) => (Math.max(-1, Math.min(by / 400, 1)) * most).toFixed(1);
+      gaze.style.transform = `translate(${lean(x - left - width / 2, 6)}px, ${lean(y - top - height / 2, 4)}px)`;
     },
     voice(level) {
       heard = level;

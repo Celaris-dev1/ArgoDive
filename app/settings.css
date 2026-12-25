@@ -1,144 +1,96 @@
 .settings {
-  --ground: #fffaf4;
-  --ink: #1d1712;
-  --line: #eadfd3;
-  --well: #f3e9dd;
-  min-height: 100%;
-  background: var(--ground);
-  color: var(--ink);
-  font: 500 15px/1.4 Geist, system-ui, sans-serif;
-  color-scheme: light;
-}
-.settings * {
-  box-sizing: border-box;
-}
-/* The same head as the bar, close up. */
-.settings .shell {
   display: grid;
-  place-items: center;
-  height: 176px;
-  margin-bottom: 14px;
-  background: linear-gradient(#ff9a52, #ff6a1f);
+  grid-template-columns: 184px 1fr;
+  height: 100vh;
+  background: var(--white);
+}
+.settings nav {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 52px 12px 12px;
+  background: var(--mist);
 }
 .settings .face {
-  width: 250px;
-  height: 96px;
-  border-radius: 48px;
-  background: linear-gradient(#20202a, #15151c 60%);
+  margin: 0 0 20px 4px;
 }
-.settings .gaze {
-  scale: 2.3;
+.settings nav button {
+  height: 34px;
+  padding: 0 12px;
+  border-radius: 8px;
+  text-align: left;
+  color: var(--ink-2);
+}
+.settings nav button:hover {
+  background: var(--fog);
+}
+.settings nav [aria-current] {
+  background: var(--white);
+  box-shadow: 0 0 0 1px var(--line);
+  font-weight: 500;
+  color: var(--ink);
+}
+.settings section {
+  padding: 52px 32px 24px;
+  overflow-y: auto;
+}
+.settings [hidden] {
+  display: none;
+}
+.settings h1 {
+  margin-bottom: 16px;
+  font-size: 20px;
+  line-height: 28px;
+  font-weight: 600;
+  letter-spacing: -0.015em;
 }
 .settings .row {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 16px;
+  gap: 24px;
   min-height: 56px;
-  margin: 0 24px;
+  border-bottom: 1px solid var(--line);
 }
-.settings .row ~ .row {
-  border-top: 1px solid var(--line);
+.settings .row:last-of-type {
+  border-bottom: 0;
 }
 .settings small {
-  margin-left: 6px;
+  display: block;
   font-size: 13px;
-  opacity: 0.7;
+  color: var(--ink-3);
+}
+.settings small:empty {
+  display: none;
+}
+.settings .row select {
+  width: 232px;
 }
 .settings .record {
   display: flex;
-  align-items: center;
-  gap: 5px;
-  min-width: 150px;
-  height: 40px;
-  padding: 0 10px;
-  justify-content: center;
-  border: 0;
-  border-radius: 12px;
-  background: var(--well);
-  font: inherit;
-  color: inherit;
-  cursor: pointer;
+  gap: 4px;
+  padding: 4px;
+  border-radius: 10px;
 }
-.settings kbd {
-  min-width: 26px;
-  padding: 2px 8px 3px;
-  border-radius: 7px;
-  background: #fff;
-  box-shadow: 0 0 0 1px var(--line), 0 2px 0 #d8c9b8;
-  font: 600 13px/1.4 Geist, system-ui, sans-serif;
-  text-align: center;
-}
-.settings select {
-  max-width: 210px;
-  height: 40px;
-  padding: 0 10px;
-  border: 0;
-  border-radius: 12px;
-  background: var(--well);
-  font: inherit;
-  color: inherit;
-}
-.settings input[type='checkbox'] {
-  appearance: none;
-  position: relative;
-  width: 46px;
-  height: 28px;
-  margin: 0;
-  border-radius: 14px;
-  background: #cdbfaf;
-  cursor: pointer;
-  transition: background 0.18s;
-}
-.settings input[type='checkbox']::after {
-  content: '';
-  position: absolute;
-  top: 3px;
-  left: 3px;
-  width: 22px;
-  height: 22px;
-  border-radius: 50%;
-  background: #fff;
-  box-shadow: 0 1px 3px rgb(30 12 4 / 0.3);
-  transition: translate 0.22s var(--settle);
-}
-.settings input:checked {
-  background: #d9520c;
-}
-.settings input:checked::after {
-  translate: 18px 0;
-}
-.settings :is(button, select, input):focus-visible {
-  outline: 2px solid #d9520c;
-  outline-offset: 2px;
+.settings .record:hover {
+  background: var(--mist);
 }
 .settings .taken {
-  margin: 0 24px;
-  color: #b3261e;
-  font-size: 14px;
+  font-size: 13px;
+  color: var(--bad);
 }
-.settings .taken:not(:empty) {
-  padding-bottom: 12px;
+.settings :is(.over, legend) {
+  display: block;
+  margin: 20px 0 8px;
+  padding: 0;
+  font-weight: 500;
 }
-@media (prefers-color-scheme: dark) {
-  .settings {
-    --ground: #1c1815;
-    --ink: #fbf3ea;
-    --line: #38302a;
-    --well: #2e2721;
-    color-scheme: dark;
-  }
-  .settings kbd {
-    background: #463b32;
-    box-shadow: 0 2px 0 #120e0b;
-  }
-  .settings input[type='checkbox'] {
-    background: #5a4d42;
-  }
-  .settings input:checked {
-    background: #ff7a2f;
-  }
-  .settings .taken {
-    color: #ff9d92;
-  }
+.settings legend {
+  margin-top: 0;
+}
+.settings fieldset label {
+  display: flex;
+  gap: 12px;
+  padding: 6px 0;
+  cursor: pointer;
 }

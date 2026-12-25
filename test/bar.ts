@@ -2,6 +2,7 @@
 import { join } from 'node:path';
 
 const windows = process.platform === 'win32';
+const mac = process.platform === 'darwin';
 export const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** A picture of the whole screen, to look at afterwards. */
@@ -9,7 +10,9 @@ export async function shoot(name: string) {
   const to = join(process.cwd(), 'shots', `${name}.png`);
   const command = windows
     ? ['powershell', '-NoProfile', '-Command', `Add-Type -AssemblyName System.Windows.Forms,System.Drawing; $b=[Windows.Forms.Screen]::PrimaryScreen.Bounds; $i=New-Object Drawing.Bitmap $b.Width,$b.Height; [Drawing.Graphics]::FromImage($i).CopyFromScreen(0,0,0,0,$i.Size); $i.Save('${to}')`]
-    : ['scrot', '-o', to];
+    : mac
+      ? ['screencapture', '-x', to]
+      : ['scrot', '-o', to];
   await Bun.spawn(command, { stdout: 'ignore', stderr: 'inherit' }).exited;
 }
 
@@ -56,17 +59,26 @@ export async function meet(code: string, { wrong = '', talks = false, look = asy
   const text = async (at: string) => String(await run(`document.querySelector('${at}')?.textContent ?? ''`));
   const next = () => run(`document.querySelector('.next').click()`);
   const title = (words: string) => until(words, async () => (await text('h1')) === words);
-  const type = (typed: string) => run(`document.querySelector('#code').value=${JSON.stringify(typed)};document.querySelector('.next').click()`);
+  const type = (typed: string) =>
+    run(`{const radio=document.querySelector('[value=argo]');if(!radio.checked)radio.click();const code=document.querySelector('#code');code.value=${JSON.stringify(typed)};code.form.requestSubmit()}`);
+  const told = () => text('[data-way=argo] .wrong');
   await title("Hi, I'm Dive");
+  await look('1-hello');
+  await next();
+  await title('Choose my AI');
   if (wrong) {
     await type(wrong);
-    await until('wrong code is refused', async () => (await text('.wrong')).includes("didn't work"));
+    await until('wrong code is refused', async () => (await told()).includes("didn't work"));
   }
-  await look('1-code');
+  await look('2-ai');
   await type(code);
-  await title('What I can do');
-  await look('2-skills');
+  await until('the code is taken', async () => (await told()) === 'Ready.');
   await next();
+  if (mac) {
+    await title('Let me see and click');
+    await look('2-access');
+    await next();
+  }
   await title('You stay in charge');
   await look('3-safety');
   await next();
@@ -78,7 +90,7 @@ export async function meet(code: string, { wrong = '', talks = false, look = asy
     heard = await text('.heard');
     await look('4-voice');
     await next();
-  } else await run(`document.querySelector('.more button').click()`);
+  } else await run(`document.querySelector('.others button').click()`);
   await title('Call me any time');
   await look('5-shortcut');
   await next();

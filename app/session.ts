@@ -1,5 +1,6 @@
 /** One conversation with Dive: what the person says or types, what runs, and what the bar shows. */
 import type { Hooks, Outcome, Turn } from '../src/engine.ts';
+import { NoAI } from '../src/model.ts';
 import type { Action } from '../src/screen.ts';
 import { REST } from './state.ts';
 import type { BarState } from './state.ts';
@@ -14,6 +15,8 @@ const GLANCE = 60;
 const GLANCE_MS = 5_000;
 /** Unused this long, Dive stops listening and gets out of the way. */
 export const IDLE_MS = 60_000;
+/** How many requests the up key brings back. */
+const RECENT = 20;
 /** How much of the conversation a new request may lean on, and for how long. */
 const REMEMBER = 6;
 const FORGET_MS = 20 * 60_000;
@@ -33,25 +36,39 @@ export class Session {
   private task = '';
   private past: Turn[] = [];
   private spokeAt = 0;
+  private recent: string[] = [];
 
   constructor(
     private readonly run: Run,
     private readonly show: (state: BarState) => void,
     /** Points at what a yes would press. */
     private readonly pointAt: (action: Action) => void = () => {},
+    /** The microphone stays on while Dive works, so "stop" and corrections need no key. */
+    private readonly stay: () => boolean = () => false,
   ) {}
+
+  /** Whether the microphone stays on after what was just said. */
+  private get staying(): boolean {
+    return this.state.mic && this.stay();
+  }
 
   private set(change: Partial<BarState>) {
     this.state = { ...this.state, away: false, ...change };
     this.show(this.state);
     this.leave();
-    if (!this.state.input && !this.state.held) for (const go of this.waiting.splice(0)) go();
+    if (!this.busy) for (const go of this.waiting.splice(0)) go();
+  }
+
+  /** The person has the mouse or is in the middle of saying something. */
+  private get busy(): boolean {
+    const { input, held, mic, words } = this.state;
+    return input || Boolean(held) || (mic && words !== '');
   }
 
   /** The shortcut or a click on the robot. During work it listens for a correction. */
   open(talk: boolean) {
     if (this.running) this.set({ mic: talk, input: true, words: '', deaf: undefined });
-    else this.set({ mode: 'ready', text: '', mic: talk, input: true, words: '', deaf: undefined });
+    else this.set({ ...REST, mode: 'ready', mic: talk, input: true, deaf: undefined, recent: this.recent });
   }
 
   deaf(why: BarState['deaf']) {
@@ -73,7 +90,8 @@ export class Session {
     clearTimeout(this.rest);
     if (this.over) return;
     const { mode, text, mic, words, away } = this.state;
-    if (mode === 'done' && !this.drawn && text.length <= GLANCE) this.rest = setTimeout(() => this.set(REST), GLANCE_MS);
+    if (mode !== 'ready' && this.running === null && mic && !words) this.rest = setTimeout(() => this.set({ mic: false }), IDLE_MS);
+    else if (mode === 'done' && !this.drawn && text.length <= GLANCE) this.rest = setTimeout(() => this.set(REST), GLANCE_MS);
     else if (mode === 'ready' && mic && !words) this.rest = setTimeout(() => this.set(REST), IDLE_MS);
     else if (mode === 'rest' && !away) this.rest = setTimeout(() => this.set({ away: true }), IDLE_MS);
   }
@@ -112,12 +130,12 @@ export class Session {
     if (this.answer) {
       const answer = this.answer;
       this.answer = null;
-      this.set({ mode: 'working', text: 'Got it', mic: false, input: false, words: '' });
+      this.set({ mode: 'working', text: 'Got it', mic: this.staying, input: false, words: '' });
       return answer(text);
     }
     if (this.running) {
       this.notes.push(text);
-      return this.set({ mic: false, input: false, words: '', text: 'Got it' });
+      return this.set({ mic: this.staying, input: false, words: '', text: 'Got it' });
     }
     if (STOP.test(text)) return this.close();
     void this.start(text);
@@ -138,7 +156,7 @@ export class Session {
     const agree = this.agree;
     this.agree = null;
     if (!agree) return;
-    this.set({ mode: 'working', text: yes ? 'Going ahead' : 'Leaving that', mic: false, input: false, words: '' });
+    this.set({ mode: 'working', text: yes ? 'Going ahead' : 'Leaving that', mic: this.staying, input: false, words: '' });
     agree(yes);
   }
 
@@ -165,7 +183,8 @@ export class Session {
     this.drawn = false;
     if (Date.now() - this.spokeAt > FORGET_MS) this.past = [];
     const did: string[] = [];
-    this.set({ mode: 'working', text: 'Looking', mic: false, input: false, words: '', deaf: undefined });
+    this.recent = [...this.recent.filter((each) => each !== task), task].slice(-RECENT);
+    this.set({ ...REST, mode: 'working', text: 'Looking', mic: this.staying, deaf: undefined });
     const { signal } = running;
     /** Waits for the person, or for Stop. */
     const wait = <T>(ready: (resolve: (value: T) => void) => void) =>
@@ -174,10 +193,10 @@ export class Session {
         signal.addEventListener('abort', () => reject(signal.reason), { once: true });
         ready(resolve);
       });
-    let end: Pick<BarState, 'mode' | 'text'>;
-    let wrote: string[] | undefined;
+    let end: Pick<BarState, 'mode' | 'text' | 'fix'>;
+    let outcome: Outcome | undefined;
     try {
-      const outcome = await this.run(
+      outcome = await this.run(
         task,
         {
           question: (text) =>
@@ -192,15 +211,18 @@ export class Session {
               this.set({ mode: 'confirm', text: `${about.replace(/[\s.?!]+$/, '')}?`, mic: this.spoken, words: '' });
             }),
           notes: () => this.notes.splice(0),
-          quiet: () => (this.state.input || this.state.held ? wait((resolve) => this.waiting.push(() => resolve(undefined))) : Promise.resolve()),
+          quiet: () => (this.busy ? wait((resolve) => this.waiting.push(() => resolve(undefined))) : Promise.resolve()),
           mark: () => {
+            this.drawn = true;
+          },
+          numbers: () => {
             this.drawn = true;
           },
           event: (event) => {
             if (event.type === 'step') {
               this.drawn = false;
               if (event.saying) did.push(event.saying);
-              if (event.saying) this.set({ mode: 'working', text: event.saying });
+              if (event.saying) this.set({ mode: 'working', text: event.saying, steps: [...did] });
             }
             if (event.type === 'checking') this.set({ mode: 'working', text: event.said });
             if (event.type === 'checked' && !event.finished) this.set({ mode: 'working', text: 'Checking again' });
@@ -209,17 +231,18 @@ export class Session {
         signal,
         this.past,
       );
-      wrote = outcome.wrote;
       end = { mode: outcome.ok ? 'done' : 'failed', text: outcome.text };
     } catch (error) {
       end = signal.aborted
         ? { mode: 'done', text: 'Stopped' }
-        : { mode: 'failed', text: error instanceof Error ? error.message : 'Something went wrong.' };
+        : { mode: 'failed', text: error instanceof Error ? error.message : 'Something went wrong.', ...(error instanceof NoAI ? { fix: 'ai' as const } : {}) };
     }
-    this.past = [...this.past, { asked: task, did: did.slice(-12).join('; '), answer: end.text, wrote }].slice(-REMEMBER);
+    this.past = [...this.past, { asked: task, did: did.slice(-12).join('; '), answer: end.text, wrote: outcome?.wrote, numbers: outcome?.numbers }].slice(-REMEMBER);
     this.spokeAt = Date.now();
     this.running = this.answer = this.agree = null;
     if (signal.aborted) this.drawn = false;
-    this.set({ ...end, mic: false, input: false, words: '', held: false });
+    // With numbers on the screen, the next thing said is most likely one of them.
+    if (outcome?.numbers) this.set({ ...REST, mode: 'ready', mic: this.spoken, input: true, numbers: true, held: false, recent: this.recent });
+    else this.set({ ...end, mic: this.staying && !signal.aborted, input: false, words: '', held: false });
   }
 }

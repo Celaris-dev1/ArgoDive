@@ -152,7 +152,7 @@ export class Screen {
     const result = await this.call('list_windows', {}, signal);
     const rows = result.structuredContent?.windows;
     if (!Array.isArray(rows)) return [];
-    const isPrivate = (row: Record<string, unknown>) => this.own.isPrivate?.(`${row.app_name ?? ''} ${row.title ?? ''}`) ?? false;
+    const isPrivate = (row: Record<string, unknown>) => this.own.isPrivate?.(String(row.app_name ?? '')) ?? false;
     const open = (rows as Record<string, unknown>[]).filter((row) => Number(row.layer ?? 0) === 0 && !this.hidden.has(Number(row.window_id)) && Number(row.pid) !== this.own.pid);
     this.covered = String(open.find((row) => isPrivate(row) && row.is_on_screen !== false && !isAway(row.bounds))?.app_name ?? '');
     return open

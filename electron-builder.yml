@@ -7,7 +7,7 @@ files:
   - build/**
   - package.json
   - CREDITS.md
-# The voice engine is made of real files that Windows has to load by itself.
+# The voice engine is made of real files that the computer has to load by itself.
 asarUnpack:
   - node_modules/sherpa-onnx-*/**
 # Where the installed app looks for newer versions.
@@ -20,6 +20,22 @@ electronLanguages: [en-US]
 win:
   target: nsis
   artifactName: Argo-Dive-Setup.exe
+mac:
+  target:
+    - target: dmg
+      arch: arm64
+  artifactName: Argo-Dive.dmg
+  category: public.app-category.productivity
+  # Signed on the spot, without an Apple account: enough to run, but a Mac asks about it the first time.
+  identity: '-'
+  hardenedRuntime: false
+  gatekeeperAssess: false
+  extendInfo:
+    # Dive lives in the menu bar, so it takes no place in the Dock.
+    LSUIElement: true
+    NSMicrophoneUsageDescription: Dive listens while you talk to it. Your voice is turned into words on this Mac.
+    NSScreenCaptureUsageDescription: Dive looks at the window it works in.
+    NSAppleEventsUsageDescription: Dive opens and uses apps for you.
 nsis:
   oneClick: true
   perMachine: false

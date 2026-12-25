@@ -1,76 +1,71 @@
-/** The introduction: what Dive can do, what it may touch, whether it hears the person, and how to call it. */
+/** The introduction: what Dive is for, whose AI thinks, what it may touch, whether it hears the person, and how to call it. */
+import { mountAi } from './ai.ts';
 import { createEyes } from './eyes.ts';
 import type { Mood } from './eyes.ts';
 import { startMic } from './mic.ts';
 import type { Mic } from './mic.ts';
 import { keyNames } from './state.ts';
-import type { WelcomeBridge } from './state.ts';
+import type { Access, WelcomeBridge } from './state.ts';
 
 const LINE = 'Open the calculator and work out 18 times 24';
 /** First things to try; each shows a different side of Dive. */
-const IDEAS = ['Work out 18 times 24 in the calculator', 'Write a thank-you note in Notepad', 'Show me around this app'];
+const IDEAS = ['Work out 18 times 24 in the calculator', 'Show me around this app', 'Show numbers'];
+/** Without an AI, only simple requests work. */
+const SIMPLE = ['Open the calculator', 'What time is it?', 'Show numbers'];
 
-const SKILLS = [
-  ['I do it for you', 'Write a thank-you note to Ada'],
-  ['I show you how', 'Show me how to change the font'],
-  ['I find the answer', 'What does this error mean?'],
-  ['I remember what we just did', 'Now make it shorter'],
-];
+const SKILLS = ['Write a thank-you note to Ada', 'Show me how to change the font', 'What does this error mean?', 'Now make it shorter'];
 const RULES = [
-  ['I can use any app you have open', 'I click, type and open things, as if I sat at your keyboard.'],
-  ['I ask before I send, pay, delete or install', 'I wait for your yes. I still make mistakes, so watch me.'],
-  ['Passwords and card numbers are yours', 'I stop and let you type them.'],
+  ['I ask before I send, pay, delete or install', "I still make mistakes, so watch me."],
+  ['Passwords and card numbers stay yours', 'I stop, and you type them.'],
   ['You can stop me at any moment', 'Press Esc. Moving your mouse makes me wait.'],
-  ['My AI sees pictures of your screen', 'Only while I work. Your voice recordings stay on this computer.'],
+  ['My AI sees the window I work in', 'Only while I work. Your voice never leaves this computer.'],
 ];
-const rows = (items: string[][], quote: boolean) =>
-  items.map(([title, text]) => `<li><b>${title}</b><span class="${quote ? 'quote' : ''}">${text}</span></li>`).join('');
 
-const STEPS: { mood: Mood; html: string }[] = [
-  {
+type Name = 'hello' | 'ai' | 'access' | 'safety' | 'hear' | 'call';
+const STEPS: Record<Name, { mood: Mood; html: string }> = {
+  hello: {
     mood: 'ready',
-    html: `<h1>Hi, I'm Dive</h1>
-      <p class="lead">Tell me what you want done, and I do it on your computer, in the apps you already use.</p>
-      <form class="enter"><label for="code">Invite code</label>
-        <input id="code" autocomplete="off" spellcheck="false" placeholder="DIVE-XXXX-XXXX-XXXX">
-        <p class="wrong" role="alert"></p><button class="link code" type="button">I need a code</button></form>`,
+    html: `<h1>Hi, I'm Dive</h1><p class="lead">Tell me what you want done, and I do it in the apps you already use.</p>
+      <ul class="skills">${SKILLS.map((each) => `<li>${each}</li>`).join('')}</ul>`,
   },
-  {
-    mood: 'done',
-    html: `<h1>What I can do</h1><ul class="skills">${rows(SKILLS, true)}</ul>
-      <p class="honest">I'm new, and I can get things wrong. Short jobs in one app go best, and I only speak English so far.</p>`,
+  ai: { mood: 'ready', html: '<h1>Choose my AI</h1><p class="lead">It does the thinking. You can change it later.</p><div class="choose"></div>' },
+  access: {
+    mood: 'asking',
+    html: `<h1>Let me see and click</h1><p class="lead">Your Mac wants you to turn these on for Argo Dive.</p>
+      <ul class="access"><li data-need="see"><span>Screen Recording</span><button class="soft" type="button">Open</button></li>
+      <li data-need="use"><span>Accessibility</span><button class="soft" type="button">Open</button></li></ul>`,
   },
-  { mood: 'asking', html: `<h1>You stay in charge</h1><ul class="rules">${rows(RULES, false)}</ul>` },
-  {
+  safety: { mood: 'asking', html: `<h1>You stay in charge</h1><ul class="rules">${RULES.map(([title, text]) => `<li><b>${title}</b><span>${text}</span></li>`).join('')}</ul>` },
+  hear: {
     mood: 'ready',
     html: `<h1>Can I hear you?</h1><p class="lead">Say this out loud:</p><p class="line">${LINE}</p>
       <div class="hearing" aria-live="polite"><p class="heard"></p><p class="status"></p></div>
-      <div class="more"></div>`,
+      <div class="others"></div>`,
   },
-  {
+  call: {
     mood: 'ready',
     html: `<h1>Call me any time</h1><p class="lead">Press these keys together, then talk. Try it now.</p>
       <p class="keys"></p><p class="status" role="status"></p>
-      <div class="ideas"><p>Something to start with:</p>${IDEAS.map((idea) => `<button type="button">${idea}</button>`).join('')}</div>`,
+      <div class="ideas"><p>Something to start with</p></div>`,
   },
-];
-const [CODE, HEAR, CALL] = [0, 3, 4];
+};
 type Choice = [label: string, does: () => void];
 
 export async function mountWelcome(host: HTMLElement, bridge: WelcomeBridge, mac: boolean, openMic: typeof startMic = startMic) {
   const { settings, ...now } = await bridge.load();
+  const steps: Name[] = ['hello', 'ai', ...(mac ? (['access'] as const) : []), 'safety', 'hear', 'call'];
   host.innerHTML = `
-    <main class="welcome">
-      <aside><div class="face"></div></aside>
+    <main class="page welcome">
+      <aside><div class="head"><div class="face"></div></div></aside>
       <section></section>
-      <footer><button class="back" type="button">Back</button><ol aria-hidden="true">${STEPS.map(() => '<li></li>').join('')}</ol><button class="next" type="button"></button></footer>
+      <footer><button class="back soft" type="button">Back</button><ol aria-hidden="true">${steps.map(() => '<li></li>').join('')}</ol><button class="next strong" type="button"></button></footer>
     </main>`;
   const $ = <T extends HTMLElement>(selector: string) => host.querySelector(selector) as T;
   const eyes = createEyes($('.face'));
   const [page, back, next] = [$('section'), $<HTMLButtonElement>('.back'), $<HTMLButtonElement>('.next')];
-  let step = 0;
+  let step: Name = 'hello';
   let mic: Mic | null = null;
-  let letIn = now.letIn;
+  let works = now.ai.from !== 'none';
   let act: () => void = () => {};
 
   const say = (selector: string, words: string) => {
@@ -83,7 +78,7 @@ export async function mountWelcome(host: HTMLElement, bridge: WelcomeBridge, mac
   };
   /** Smaller choices beside the main one. */
   const choices = (...items: Choice[]) => {
-    const more = $('.more');
+    const more = $('.others');
     more.replaceChildren(
       ...items.map(([label, does]) => {
         const button = document.createElement('button');
@@ -100,46 +95,49 @@ export async function mountWelcome(host: HTMLElement, bridge: WelcomeBridge, mac
     mic = null;
   };
 
-  function go(to: number) {
+  const by = (way: number) => go(steps[steps.indexOf(step) + way] ?? 'call');
+  function go(to: Name) {
     quiet();
+    clearInterval(watch);
     step = to;
-    const now = STEPS[to] as (typeof STEPS)[number];
-    page.innerHTML = now.html;
+    page.innerHTML = STEPS[to].html;
     page.classList.remove('in');
     void page.offsetWidth;
     page.classList.add('in');
-    eyes.mood(now.mood);
-    back.hidden = to === 0;
-    for (const [i, dot] of [...host.querySelectorAll('footer li')].entries()) dot.classList.toggle('on', i === to);
-    primary('Continue', () => go(step + 1));
-    if (to === CODE) code();
-    if (to === HEAR) ready();
-    if (to === CALL) call();
-    if (to !== CODE || letIn) next.focus();
+    eyes.mood(STEPS[to].mood);
+    back.hidden = to === 'hello';
+    for (const [i, dot] of [...host.querySelectorAll('footer li')].entries()) dot.classList.toggle('on', steps[i] === to);
+    primary('Continue', () => by(1));
+    if (to === 'ai') think();
+    if (to === 'access') allow();
+    if (to === 'hear') ready();
+    if (to === 'call') call();
+    if (to !== 'hello') next.focus();
   }
 
-  function code() {
-    const form = $<HTMLFormElement>('.enter');
-    if (letIn) return form.remove();
-    const field = $<HTMLInputElement>('#code');
-    field.focus();
-    const enter = async () => {
-      if (!field.value.trim()) return field.focus();
-      next.disabled = true;
-      const answer = await bridge.letIn(field.value);
-      next.disabled = false;
-      letIn = answer === 'good';
-      if (letIn) return go(1);
-      eyes.mood('failed');
-      say('.wrong', answer === 'bad' ? "That code didn't work." : "Argo Dive can't be reached. Check your internet.");
-      field.select();
-    };
-    form.addEventListener('submit', (event) => {
-      event.preventDefault();
-      void enter();
+  function think() {
+    mountAi($('.choose'), bridge.ai, now, (good) => {
+      const first = good && !works;
+      works = good;
+      if (step !== 'ai') return;
+      if (first) eyes.mood('done');
+      next.textContent = works ? 'Continue' : 'Decide later';
+      next.classList.toggle('strong', works);
+      next.classList.toggle('soft', !works);
     });
-    $('.code').addEventListener('click', bridge.getCode);
-    primary('Continue', () => void enter());
+  }
+
+  let watch: ReturnType<typeof setInterval> | undefined;
+  function allow() {
+    const look = async () => {
+      const has = await bridge.access();
+      if (step !== 'access') return;
+      for (const row of page.querySelectorAll<HTMLElement>('.access li')) row.classList.toggle('on', has[row.dataset.need as keyof Access]);
+      eyes.mood(has.see && has.use ? 'done' : 'asking');
+    };
+    for (const row of page.querySelectorAll<HTMLElement>('.access li')) row.querySelector('button')?.addEventListener('click', () => bridge.allow(row.dataset.need as keyof Access));
+    void look();
+    watch = setInterval(() => void look(), 1_000);
   }
 
   function ready() {
@@ -147,7 +145,7 @@ export async function mountWelcome(host: HTMLElement, bridge: WelcomeBridge, mac
     say('.heard', '');
     say('.status', '');
     primary('Start listening', () => void listen());
-    choices(["I'd rather type", () => go(CALL)]);
+    choices(["I'd rather type", () => go('call')]);
   }
 
   async function listen() {
@@ -157,13 +155,13 @@ export async function mountWelcome(host: HTMLElement, bridge: WelcomeBridge, mac
     primary('Done talking', () => void finish(false));
     words = (text) => say('.heard', text);
     void bridge.talk().then((ready) => {
-      if (ready || step !== HEAR || !mic) return;
+      if (ready || step !== 'hear' || !mic) return;
       quiet();
       stuck('Voice could not be downloaded. Check your internet.');
     });
     try {
       const opened = await openMic(bridge.sound, eyes.voice, settings.microphone);
-      if (step !== HEAR) return opened.stop();
+      if (step !== 'hear') return opened.stop();
       mic = opened;
       eyes.mood('listening');
     } catch (error) {
@@ -175,7 +173,7 @@ export async function mountWelcome(host: HTMLElement, bridge: WelcomeBridge, mac
     eyes.mood('failed');
     say('.status', why);
     primary('Try again', () => void listen());
-    choices(...fixes, ["I'd rather type", () => go(CALL)]);
+    choices(...fixes, ["I'd rather type", () => go('call')]);
   }
   let words: (text: string) => void = () => {};
   bridge.onWords((text) => words(text));
@@ -186,20 +184,20 @@ export async function mountWelcome(host: HTMLElement, bridge: WelcomeBridge, mac
     quiet();
     words = () => {};
     const text = await bridge.heard(paused);
-    if (step !== HEAR) return;
+    if (step !== 'hear') return;
     if (!text) return stuck("I didn't hear anything.");
     eyes.mood('asking');
     say('.heard', text);
     say('.status', 'Did I get that right?');
-    primary("Yes, that's it", () => go(CALL));
+    primary("Yes, that's it", () => go('call'));
     choices(['Try again', () => void listen()], ...(settings.voice === 'small' ? ([['Not quite', offer]] as Choice[]) : []));
   }
 
   function offer() {
     eyes.mood('ready');
-    say('.status', 'I can learn more accents with one 490 MB download. It works best on a fairly quick computer.');
+    say('.status', 'A 490 MB download makes me better with accents, and with 24 more languages. It needs a fairly quick computer.');
     primary('Download it', () => void better());
-    choices(['Keep this one', () => go(CALL)]);
+    choices(['Keep this one', () => go('call')]);
   }
   async function better() {
     eyes.mood('working');
@@ -210,7 +208,7 @@ export async function mountWelcome(host: HTMLElement, bridge: WelcomeBridge, mac
     const good = await bridge.voice('large');
     loading = () => {};
     next.disabled = false;
-    if (step !== HEAR) return;
+    if (step !== 'hear') return;
     if (good) {
       settings.voice = 'large';
       return ready();
@@ -218,13 +216,13 @@ export async function mountWelcome(host: HTMLElement, bridge: WelcomeBridge, mac
     eyes.mood('failed');
     say('.status', 'The download failed. Check your internet.');
     primary('Try again', () => void better());
-    choices(['Keep this one', () => go(CALL)]);
+    choices(['Keep this one', () => go('call')]);
   }
   /** The first voice arrives by itself while the person reads. */
   let loading: (part: number | undefined) => void = () => {};
   bridge.onLoading((part) => {
     loading(part);
-    if (step === HEAR && mic) say('.status', part === undefined ? 'Listening' : `Getting voice ready, ${Math.round(part * 100)}%`);
+    if (step === 'hear' && mic) say('.status', part === undefined ? 'Listening' : `Getting voice ready, ${Math.round(part * 100)}%`);
   });
 
   let called = () => {};
@@ -235,16 +233,21 @@ export async function mountWelcome(host: HTMLElement, bridge: WelcomeBridge, mac
       .map((key) => `<kbd>${key}</kbd>`)
       .join('');
     called = () => {
-      if (step !== CALL) return;
+      if (step !== 'call') return;
       keys.classList.add('down');
       eyes.mood('done');
       say('.status', "That's it. I hide when you don't need me, and those keys bring me back.");
     };
     primary('Finish', () => bridge.finish(''));
-    for (const idea of page.querySelectorAll('.ideas button')) idea.addEventListener('click', () => bridge.finish(idea.textContent ?? ''));
+    for (const idea of works ? IDEAS : SIMPLE) {
+      const button = Object.assign(document.createElement('button'), { type: 'button', className: 'soft', textContent: idea });
+      button.addEventListener('click', () => bridge.finish(idea));
+      $('.ideas').append(button);
+    }
   }
 
-  back.addEventListener('click', () => go(step - 1));
+  back.addEventListener('click', () => by(-1));
   next.addEventListener('click', () => act());
-  go(0);
+  document.addEventListener('pointermove', ({ clientX, clientY }) => eyes.follow(clientX, clientY));
+  go('hello');
 }

@@ -13,6 +13,7 @@ import { meet, openBar, shoot, sleep, until } from './bar.ts';
 const program = process.argv[2];
 if (!program) throw new Error('Which app?');
 const windows = process.platform === 'win32';
+const EDITOR = { win32: 'notepad', darwin: 'TextEdit' }[process.platform as string] ?? 'mousepad';
 const CODE = 'DIVE-TEST-TEST-TEST';
 const home = process.env.DIVE_TEST_HOME ?? (await mkdtemp(join(tmpdir(), 'dive-app-')));
 await mkdir('shots', { recursive: true });
@@ -26,8 +27,8 @@ function move({ tools, messages }: Body): [string, unknown] {
   const screen = JSON.stringify(messages.at(-1)?.content);
   request = String(messages[1]?.content);
   turn += 1;
-  if (turn === 1) return ['act', { saying: 'Opening a text editor', actions: [{ do: 'open', name: windows ? 'notepad' : 'mousepad' }] }];
-  const field = /\[(\d+)\] (?:document|edit|text)\b/i.exec(screen)?.[1];
+  if (turn === 1) return ['act', { saying: 'Opening a text editor', actions: [{ do: 'open', name: EDITOR }] }];
+  const field = /\[(\d+)\] (?:document|edit|text|ax ?text ?area)\b/i.exec(screen)?.[1];
   if (turn === 2 && !field) console.log(`No field to type in: ${screen.slice(0, 3000)}`);
   if (turn === 2) return ['act', { saying: 'Writing a line', actions: [{ do: 'type', n: Number(field ?? 0), text: 'Argo Dive was here' }] }];
   written = screen.includes('Argo Dive was here') || /\* \*/.test(screen);
@@ -53,7 +54,7 @@ const child = spawn(
     '--use-fake-ui-for-media-stream',
     '--use-fake-device-for-media-stream',
     `--use-file-for-fake-audio-capture=${voice}%noloop`,
-    ...(windows ? [] : ['--no-sandbox']),
+    ...(process.platform === 'linux' ? ['--no-sandbox'] : []),
   ],
   { env: { ...env, DIVE_HOME: home, DIVE_BASE_URL: `http://127.0.0.1:${gateway.port}/dive/v1`, DIVE_DEBUG: '1' }, stdio: 'inherit' },
 );

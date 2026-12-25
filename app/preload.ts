@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron';
-import type { BarBridge, BarState, Drawing, Settings, SettingsBridge, Spot, WelcomeBridge } from './state.ts';
+import type { AiBridge, BarBridge, BarState, Drawing, Settings, SettingsBridge, Spot, WelcomeBridge } from './state.ts';
 
 const send =
   (name: string) =>
@@ -19,6 +19,7 @@ const bar: BarBridge = {
   allowMic: send('allow-mic'),
   typing: send('typing'),
   again: send('again'),
+  chooseAi: send('choose-ai'),
   reading: send('reading'),
   drag: send('drag'),
   stop: send('stop'),
@@ -26,7 +27,19 @@ const bar: BarBridge = {
   sound: send('sound'),
   area: send('area'),
 };
+const think =
+  (name: keyof AiBridge) =>
+  (...args: unknown[]) =>
+    ipcRenderer.invoke('ai', name, ...args);
+const ai: AiBridge = {
+  find: think('find') as AiBridge['find'],
+  local: think('local') as AiBridge['local'],
+  use: think('use') as AiBridge['use'],
+  letIn: think('letIn') as AiBridge['letIn'],
+  getCode: think('getCode'),
+};
 const settings: SettingsBridge = {
+  ai,
   load: () => ipcRenderer.invoke('settings'),
   save: (change) => ipcRenderer.invoke('save', change),
   onLoading: (listener) => void ipcRenderer.on('loading', (_, part: number | undefined) => listener(part)),
@@ -36,9 +49,10 @@ const ask =
   (...args: unknown[]) =>
     ipcRenderer.invoke('welcome', name, ...args);
 const welcome: WelcomeBridge = {
+  ai,
   load: ask('load') as WelcomeBridge['load'],
-  letIn: ask('letIn') as WelcomeBridge['letIn'],
-  getCode: ask('getCode'),
+  access: ask('access') as WelcomeBridge['access'],
+  allow: ask('allow'),
   talk: ask('talk') as WelcomeBridge['talk'],
   sound: ask('sound'),
   heard: ask('heard') as WelcomeBridge['heard'],

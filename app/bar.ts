@@ -4,6 +4,7 @@ import { startMic } from './mic.ts';
 import type { Mic } from './mic.ts';
 import { REST, SETTINGS } from './state.ts';
 import type { BarBridge, BarState, Settings, Spot } from './state.ts';
+import { createVoice } from './voice.ts';
 
 const ICONS = {
   mic: '<rect x="9" y="3.5" width="6" height="11" rx="3"/><path d="M5.8 11.5a6.2 6.2 0 0 0 12.4 0M12 17.7v3"/>',
@@ -12,6 +13,9 @@ const ICONS = {
 };
 const icon = (name: keyof typeof ICONS) =>
   `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name]}</svg>`;
+
+/** As many steps as can be taken in at a glance. */
+const MOST_STEPS = 6;
 
 export interface BarOptions {
   bridge: BarBridge;
@@ -27,9 +31,10 @@ export function agreeLabel(about: string): string {
 
 function hint(state: BarState): string {
   if (state.loading !== undefined) return `Getting voice ready, ${Math.round(state.loading * 100)}%`;
-  if (state.mic) return 'Listening';
+  if (state.mic) return state.numbers ? 'Say a number' : 'Listening';
   if (state.mode === 'asking') return 'Your answer';
   if (state.mode === 'working') return 'What should change?';
+  if (state.numbers) return 'Which number?';
   return 'What do you want done?';
 }
 
@@ -40,6 +45,7 @@ export function mountBar(host: HTMLElement, { bridge, mic: openMic = startMic }:
         <div class="visor">
           <button class="face" type="button"></button>
           <div class="body">
+            <ol class="steps"></ol>
             <p class="text" role="status"></p>
             <p class="deaf"><span></span><button class="link allow" type="button">Allow it</button></p>
             <textarea rows="1" autocomplete="off" spellcheck="false"></textarea>
@@ -47,6 +53,7 @@ export function mountBar(host: HTMLElement, { bridge, mic: openMic = startMic }:
           </div>
           <div class="tools">
             <button class="soft again" type="button">Try again</button>
+            <button class="strong choose" type="button">Choose an AI</button>
             <button class="round mic" type="button" aria-label="Talk">${icon('mic')}</button>
             <button class="round send" type="submit" aria-label="Send">${icon('send')}</button>
             <button class="round stop" type="button" aria-label="Stop"><i></i></button>
@@ -63,7 +70,9 @@ export function mountBar(host: HTMLElement, { bridge, mic: openMic = startMic }:
   const face = $<HTMLButtonElement>('.face');
   const text = $('.text');
   const input = $<HTMLTextAreaElement>('textarea');
+  const steps = $('.steps');
   const eyes = createEyes(face);
+  const voice = createVoice();
   let state: BarState = REST;
   let settings: Settings = SETTINGS;
   let mic: Mic | null = null;
@@ -86,7 +95,8 @@ export function mountBar(host: HTMLElement, { bridge, mic: openMic = startMic }:
     if (mic) return;
     try {
       const opened = await openMic(
-        (samples) => bridge.sound(samples),
+        // Dive does not listen to itself.
+        (samples) => voice.talking() || bridge.sound(samples),
         (level) => eyes.voice(level),
         settings.microphone,
       );
@@ -143,6 +153,10 @@ export function mountBar(host: HTMLElement, { bridge, mic: openMic = startMic }:
       bar.classList.toggle('loading', next.loading !== undefined && next.input);
       bar.classList.toggle('deafened', Boolean(next.deaf) && next.input);
       bar.classList.toggle('blocked', next.deaf === 'blocked');
+      bar.classList.toggle('unwise', next.fix === 'ai');
+      // The newest one is what the bar already says while it works.
+      const did = (next.steps ?? []).slice(0, next.mode === 'working' ? -1 : undefined);
+      steps.replaceChildren(...did.slice(-MOST_STEPS).map((step) => Object.assign(document.createElement('li'), { textContent: step })));
       bar.style.setProperty('--loaded', String(next.loading ?? 0));
       text.textContent = next.held && next.mode === 'working' ? 'Paused while you use the mouse' : next.text;
       $('.deaf span').textContent = next.deaf === 'blocked' ? 'Your microphone is blocked.' : 'No microphone was found.';
@@ -161,12 +175,25 @@ export function mountBar(host: HTMLElement, { bridge, mic: openMic = startMic }:
     });
     if (next.mic) input.scrollTop = input.scrollHeight;
     eyes.mood(mood(next));
+    if (next.mode === 'rest' || next.mode === 'ready') voice.hush();
+    else if (settings.speak && before.mode !== next.mode && next.mode !== 'working') voice.say(next.text);
     if (next.mic !== before.mic) void setMic(next.mic);
     if (next.input && entered) input.focus();
     if (next.mode === 'confirm' && before.mode !== 'confirm') $('.yes').focus();
   }
 
+  /** How far the up key has gone back, counted from the newest request. */
+  let back = 0;
+  function recall(by: number) {
+    const all = state.recent ?? [];
+    const to = Math.min(Math.max(back + by, 0), all.length);
+    if (to === back) return;
+    back = to;
+    input.value = all[all.length - back] ?? '';
+    input.dispatchEvent(new Event('input'));
+  }
   const submit = () => {
+    back = 0;
     const value = input.value.trim();
     if (value || state.words) bridge.submit(value);
   };
@@ -175,6 +202,11 @@ export function mountBar(host: HTMLElement, { bridge, mic: openMic = startMic }:
     submit();
   });
   input.addEventListener('keydown', (event) => {
+    const older = event.key === 'ArrowUp' && (back > 0 || !input.value.trim());
+    if (state.mode === 'ready' && (older || (event.key === 'ArrowDown' && back > 0))) {
+      event.preventDefault();
+      return recall(older ? 1 : -1);
+    }
     if (event.key !== 'Enter' || event.shiftKey || event.isComposing) return;
     event.preventDefault();
     submit();
@@ -220,11 +252,16 @@ export function mountBar(host: HTMLElement, { bridge, mic: openMic = startMic }:
   press('.stop', bridge.stop);
   press('.close', bridge.close);
   press('.again', bridge.again);
+  press('.choose', bridge.chooseAi);
   press('.allow', bridge.allowMic);
   press('.yes', () => bridge.confirm(true));
   press('.no', () => bridge.confirm(false));
-  head.addEventListener('pointerenter', () => bridge.reading(true));
-  head.addEventListener('pointerleave', () => bridge.reading(false));
+  const near = (on: boolean) => {
+    bridge.reading(on);
+    fit(() => bar.classList.toggle('near', on));
+  };
+  head.addEventListener('pointerenter', () => near(true));
+  head.addEventListener('pointerleave', () => near(false));
 
   document.addEventListener('keydown', (event) => {
     if (event.key === 'Escape') {

@@ -1,22 +1,3 @@
-@font-face {
-  font-family: Geist;
-  src: url('./geist.woff2') format('woff2');
-  font-weight: 100 900;
-}
-:root {
-  --visor: #15151c;
-  --lift: #2c2c37;
-  --paper: #fbf7f2;
-  --hush: #b7b3bf;
-  --argo: #ff7a2f;
-  --argo-ink: #1f0c00;
-  --mint: #7cffb2;
-  --settle: cubic-bezier(0.22, 1.1, 0.3, 1);
-}
-.bar,
-.bar * {
-  box-sizing: border-box;
-}
 .bar {
   position: absolute;
   inset: auto 0 0;
@@ -24,9 +5,8 @@
   justify-content: center;
   padding: 16px;
   pointer-events: none;
-  font: 500 16px/1.4 Geist, system-ui, sans-serif;
-  color: var(--paper);
-  -webkit-font-smoothing: antialiased;
+  font-size: 15px;
+  line-height: 22px;
 }
 .bar[data-spot^='top'] {
   inset: 0 0 auto;
@@ -37,62 +17,42 @@
 .bar[data-spot$='right'] {
   justify-content: flex-end;
 }
-.bar button {
-  margin: 0;
-  font: inherit;
-  color: inherit;
-  border: 0;
-  padding: 0;
-  background: none;
-  cursor: pointer;
-}
-.bar button:focus-visible {
-  outline: 2px solid var(--mint);
-  outline-offset: 2px;
-}
-.bar p {
-  margin: 0;
-}
 
-/* The head: an orange shell round a dark visor, whatever its size. */
+/* The head: one white shape that grows to hold what matters now. */
 .head {
   position: relative;
   flex: none;
   max-width: 100%;
   margin: 0;
-  padding: 5px;
   overflow: hidden;
-  border-radius: 31px;
-  background: linear-gradient(#ff9a52, #ff6a1f);
+  border-radius: 26px;
+  background: var(--white);
   box-shadow:
-    0 1px 2px rgb(30 12 4 / 0.3),
-    0 12px 28px -6px rgb(30 12 4 / 0.42);
+    0 0 0 1px rgb(0 0 0 / 0.1),
+    0 1px 2px rgb(0 0 0 / 0.08),
+    0 10px 24px -4px rgb(0 0 0 / 0.2);
   pointer-events: auto;
   transition:
-    width 0.42s var(--settle),
-    height 0.42s var(--settle),
-    padding 0.42s var(--settle),
-    border-radius 0.42s var(--settle),
-    transform 0.32s var(--settle),
-    opacity 0.32s ease;
+    width 0.36s var(--ease),
+    height 0.36s var(--ease),
+    border-radius 0.36s var(--ease),
+    transform 0.32s var(--ease),
+    opacity 0.24s;
 }
 .visor {
   position: relative;
   display: flex;
   align-items: flex-end;
-  gap: 10px;
-  width: 440px;
-  max-width: calc(100vw - 42px);
+  gap: 8px;
+  width: 448px;
+  max-width: calc(100vw - 32px);
   min-height: 52px;
-  padding: 6px 6px 6px 14px;
-  overflow: hidden;
-  border-radius: 26px;
-  background: linear-gradient(#20202a, var(--visor) 60%);
+  padding: 6px 6px 6px 12px;
 }
 .bar .face {
   align-self: flex-start;
   margin: 4px 0;
-  border-radius: 14px;
+  border-radius: 16px;
   touch-action: none;
 }
 .body {
@@ -105,16 +65,16 @@
   gap: 4px;
 }
 .enter :is(.body, .tools) {
-  animation: enter 0.26s 0.07s ease-out backwards;
+  animation: enter 0.24s 0.06s ease-out backwards;
 }
 @keyframes enter {
   from {
     opacity: 0;
-    transform: translateY(5px);
+    transform: translateY(4px);
   }
 }
-
 .text {
+  font-weight: 500;
   overflow-wrap: anywhere;
   text-wrap: pretty;
 }
@@ -130,78 +90,82 @@
   scrollbar-width: none;
   background: none;
   font: inherit;
+  font-size: 16px;
   line-height: 24px;
   color: inherit;
-  caret-color: var(--argo);
+}
+.bar textarea:focus-visible {
+  outline: 0;
 }
 .bar textarea::placeholder {
-  color: var(--hush);
+  color: var(--ink-3);
   opacity: 1;
 }
 
-.round {
+.bar .round {
   display: grid;
   place-items: center;
   flex: none;
   width: 40px;
   height: 40px;
   border-radius: 50%;
+  color: var(--ink-2);
+  transition:
+    background-color 0.12s,
+    scale 0.12s;
 }
-.round:hover {
-  background-color: var(--lift);
-}
-.round:active,
-.soft:active,
-.strong:active {
-  scale: 0.96;
+.bar .round:hover {
+  background: var(--mist);
+  color: var(--ink);
 }
 .round svg {
-  width: 21px;
-  height: 21px;
+  width: 20px;
+  height: 20px;
 }
 .bar .stop {
-  background: var(--lift);
+  background: var(--mist);
 }
 .bar .stop:hover {
-  background: #3b3b49;
+  background: var(--fog);
 }
 .stop i {
-  width: 13px;
-  height: 13px;
-  border-radius: 3.5px;
-  background: var(--paper);
+  width: 12px;
+  height: 12px;
+  border-radius: 3px;
+  background: var(--ink);
+}
+.bar .send,
+.bar .send:hover {
+  background: var(--ink);
+  color: var(--white);
 }
 .bar :is(.soft, .strong) {
   height: 40px;
-  padding: 0 18px;
   border-radius: 20px;
-  font-weight: 600;
+}
+
+/* What was done, for whoever wants to know: it opens under the pointer. */
+.bar .steps {
+  display: none;
+  margin: 6px 0 2px;
+  font-size: 13px;
+  line-height: 24px;
+  color: var(--ink-3);
+}
+.steps li {
+  overflow: hidden;
   white-space: nowrap;
+  text-overflow: ellipsis;
 }
-.bar .soft {
-  background: var(--lift);
+.bar.near:not(.open) .steps:not(:empty) {
+  display: block;
 }
-.bar .soft:hover {
-  background: #3b3b49;
-}
-.bar :is(.strong, .send) {
-  background: var(--argo);
-  color: var(--argo-ink);
-}
-.bar :is(.strong, .send):hover {
-  background: #ff935a;
-}
-.bar .link {
-  color: var(--argo);
-  font-weight: 600;
-}
-.bar .link:hover {
-  text-decoration: underline;
-  text-underline-offset: 3px;
+.bar.near:not(.open):has(.steps:not(:empty)) .visor {
+  align-items: flex-end;
 }
 
 /* Which parts each moment needs */
-.bar :is(.text, .deaf, .choice, .again, .stop, .close, .send),
+.bar :is(.text, .deaf, .choice, .again, .choose, .stop, .close, .send),
 .bar:not(.open) :is(textarea, .mic),
 .bar.open.typing .mic,
 .bar.open.listening .mic {
@@ -216,24 +180,24 @@
 .bar:is([data-mode='asking'], [data-mode='confirm'], [data-mode='done'], [data-mode='failed']) .text,
 .bar[data-mode='working']:not(.open) .text,
 .bar.deafened .deaf,
-.bar[data-mode='failed'] .again {
+.bar[data-mode='failed']:not(.unwise) .again,
+.bar[data-mode='failed'].unwise .choose {
   display: block;
 }
 
-/* Resting: the head alone, looking over the edge. */
+/* Resting: only the eyes, looking over the edge. */
 [data-mode='rest'] .head {
-  padding: 11px 5px;
-  border-radius: 19px;
-  transform: translateY(26px);
+  border-radius: 18px;
+  transform: translateY(24px);
 }
 [data-mode='rest'] .head:hover {
-  transform: translateY(12px);
+  transform: translateY(8px);
 }
 [data-spot^='top'][data-mode='rest'] .head {
-  transform: translateY(-26px);
+  transform: translateY(-24px);
 }
 [data-spot^='top'][data-mode='rest'] .head:hover {
-  transform: translateY(-12px);
+  transform: translateY(-8px);
 }
 .bar.away .head,
 .bar.away .head:hover {
@@ -244,14 +208,20 @@
   transform: translateY(-140%);
 }
 [data-mode='rest'] .visor {
-  width: 50px;
+  width: 64px;
   min-height: 0;
-  height: 32px;
-  padding: 0 3px;
-  border-radius: 16px;
+  height: 44px;
+  padding: 0 10px;
 }
 [data-mode='rest'] .head .face {
   margin: 0;
+}
+[data-mode='rest']:not([data-spot^='top']) .head .face {
+  margin-top: -3px;
+}
+[data-spot^='top'][data-mode='rest'] .head .face {
+  align-self: flex-end;
+  margin-bottom: -3px;
 }
 [data-mode='rest'] :is(.body, .tools) {
   display: none;
@@ -263,7 +233,7 @@
   align-items: center;
 }
 .bar[data-mode='working']:not(.open) .visor {
-  max-width: min(400px, 100vw - 42px);
+  max-width: min(400px, 100vw - 32px);
 }
 .bar[data-mode='working']:not(.open) .text {
   overflow: hidden;
@@ -271,10 +241,13 @@
   text-overflow: ellipsis;
 }
 .bar:is([data-mode='done'], [data-mode='failed']):not(.open) .visor {
-  max-width: min(500px, 100vw - 42px);
+  max-width: min(500px, 100vw - 32px);
 }
 .bar:is([data-mode='done'], [data-mode='failed']):not(.open) .text {
+  max-height: 264px;
   padding: 9px 0;
+  overflow-y: auto;
+  scrollbar-width: none;
 }
 .bar:is([data-mode='done'], [data-mode='failed']):not(.open) .tools {
   align-self: flex-end;
@@ -289,7 +262,7 @@
 }
 .bar:is([data-mode='asking'], [data-mode='confirm']) .text {
   padding: 3px 8px 4px 0;
-  font-size: 18px;
+  font-size: 17px;
   line-height: 26px;
   font-weight: 600;
   letter-spacing: -0.01em;
@@ -309,12 +282,13 @@
 }
 .bar.deafened .deaf {
   padding-top: 8px;
-  font-size: 14px;
-  color: var(--hush);
+  font-size: 13px;
+  color: var(--ink-3);
 }
 .bar .allow {
   display: none;
   margin-left: 6px;
+  color: var(--ink);
 }
 .bar.blocked .allow {
   display: inline;
@@ -322,12 +296,10 @@
 .load {
   display: none;
   position: absolute;
-  left: 26px;
-  right: 26px;
-  bottom: 0;
-  height: 3px;
-  border-radius: 2px 2px 0 0;
-  background: var(--mint);
+  inset: auto 26px 0;
+  height: 2px;
+  border-radius: 2px;
+  background: var(--live);
   transform-origin: left;
   transform: scaleX(var(--loaded));
 }

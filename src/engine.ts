@@ -601,7 +601,7 @@ async function work(
 }
 
 /** Work that was asked for in a program, even when the answer is easy to know without it. */
-const IN_AN_APP = /\b(?:in|with|using|on) (?:the |my |a )?(?:calculator|notepad|word|excel|paint|textedit|numbers|terminal|spreadsheet)\b/i;
+const IN_AN_APP = /\b(?:in|with|using|on) (?:the |my )?(?:calculator|notepad|word|excel|paint|textedit|terminal|spreadsheet)\b/i;
 /** Requests about how something looks or where it is. */
 const LOOKS = /\b(show me|how do i|where|teach|explain|colou?rs?|red|green|blue|yellow|orange|pictures?|photos?|images?|draw|paint|chart|graph|video|looks? like|can you see|do you see|screen|bold|font|bigger|smaller|left|right|top|bottom|circle|point)\b/i;
 /** With this many named things in the list, the list says what the picture would. */

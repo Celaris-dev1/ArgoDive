@@ -8,9 +8,10 @@ const GLIDE_MS = 240;
 const BETWEEN_MS = 320;
 
 export function mountOverlay(host: HTMLElement, grab: (on: boolean) => void = () => {}) {
-  host.innerHTML = `<svg class="marks" aria-hidden="true"></svg><div class="notes"></div><i class="hold"></i><div class="cursor">${CURSOR}</div>`;
+  host.innerHTML = `<svg class="marks" aria-hidden="true"></svg><div class="notes"></div><div class="numbers"></div><i class="hold"></i><div class="cursor">${CURSOR}</div>`;
   const marks = host.querySelector('.marks') as SVGSVGElement;
   const notes = host.querySelector('.notes') as HTMLElement;
+  const numbers = host.querySelector('.numbers') as HTMLElement;
   const cursor = host.querySelector('.cursor') as HTMLElement;
   const hold = host.querySelector('.hold') as HTMLElement;
   // Notes are measured to be placed, which needs their real letters.
@@ -67,6 +68,7 @@ export function mountOverlay(host: HTMLElement, grab: (on: boolean) => void = ()
   function clear() {
     marks.replaceChildren();
     notes.replaceChildren();
+    numbers.replaceChildren();
     grab(false);
   }
 
@@ -131,6 +133,18 @@ export function mountOverlay(host: HTMLElement, grab: (on: boolean) => void = ()
     draw(drawing: Drawing) {
       if (drawing.type === 'marks') draw(drawing.marks, drawing.avoid);
       else if (drawing.type === 'clear') clear();
+      else if (drawing.type === 'numbers') {
+        clear();
+        numbers.replaceChildren(
+          ...drawing.items.map(({ n, at }) => {
+            const badge = Object.assign(document.createElement('b'), { textContent: String(n) });
+            // On the corner, so what it belongs to can still be read.
+            badge.style.left = `${Math.max(at.x - 6, 2)}px`;
+            badge.style.top = `${Math.max(at.y - 7, 2)}px`;
+            return badge;
+          }),
+        );
+      }
       else if (drawing.type === 'hide') {
         queue.length = 0;
         shown = false;

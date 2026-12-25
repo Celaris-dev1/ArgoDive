@@ -1,44 +1,112 @@
-/** The settings window: five choices, and a face that shows whether the chosen microphone hears you. */
+/** The settings window: four short pages, and eyes that show whether the chosen microphone hears you. */
+import { mountAi } from './ai.ts';
 import { createEyes } from './eyes.ts';
 import { startMic } from './mic.ts';
 import type { Mic } from './mic.ts';
 import { keyNames } from './state.ts';
-import type { SettingsBridge } from './state.ts';
+import type { Care, SettingsBridge } from './state.ts';
 
 const MODIFIERS: Record<string, string> = { Control: 'Control', Shift: 'Shift', Alt: 'Alt', Meta: 'Super' };
+const PAGES = ['AI', 'Voice', 'Safety', 'General'] as const;
+const CARES: [Care, string, string][] = [
+  ['risky', 'Anything risky', 'Sending, paying, deleting, installing'],
+  ['all', 'Every step', ''],
+  ['show', 'Only show me how', 'Dive points, and you do the clicking'],
+];
+const toggle = (id: string, label: string, small = '') =>
+  `<div class="row"><label for="${id}">${label}<small>${small}</small></label><input id="${id}" type="checkbox" role="switch"></div>`;
 
 export async function mountSettings(host: HTMLElement, bridge: SettingsBridge, mac: boolean, openMic: typeof startMic = startMic) {
   const now = await bridge.load();
   host.innerHTML = `
-    <main class="settings">
-      <div class="shell"><div class="face"></div></div>
-      <div class="row"><span id="s-key">Call Dive with</span><button class="record" type="button" aria-labelledby="s-key"></button></div>
-      <p class="taken" role="alert"></p>
-      <div class="row"><label for="s-mic">Microphone</label><select id="s-mic"><option value="">Automatic</option></select></div>
-      <div class="row"><label for="s-voice">Better hearing <small>490 MB</small></label><input id="s-voice" type="checkbox" role="switch"></div>
-      <div class="row"><label for="s-send">Send when I stop talking</label><input id="s-send" type="checkbox" role="switch"></div>
-      <div class="row"><label for="s-login">Start with the computer</label><input id="s-login" type="checkbox" role="switch"></div>
+    <main class="page settings">
+      <nav><div class="face"></div>${PAGES.map((name) => `<button type="button">${name}</button>`).join('')}</nav>
+      <section aria-label="AI"><h1>AI</h1><div class="choose"></div>
+        <label class="over" for="s-notes">Always keep in mind</label><textarea id="s-notes" placeholder="I use Firefox. Sign letters as Ada."></textarea></section>
+      <section aria-label="Voice"><h1>Voice</h1>
+        <div class="row"><label for="s-mic">Microphone</label><select id="s-mic"><option value="">Automatic</option></select></div>
+        ${toggle('s-send', 'Send when I stop talking')}
+        ${toggle('s-stay', 'Keep listening while Dive works', 'For “stop” and corrections, without the keys')}
+        ${toggle('s-speak', 'Read answers out loud')}
+        ${toggle('s-voice', 'Better with accents and other languages', '490 MB')}</section>
+      <section aria-label="Safety"><h1>Safety</h1>
+        <fieldset><legend>Ask me before</legend>${CARES.map(([value, label, small]) => `<label><input type="radio" name="care" value="${value}"><span>${label}<small>${small}</small></span></label>`).join('')}</fieldset>
+        <label class="over" for="s-hidden">Apps Dive never looks at</label><textarea id="s-hidden" spellcheck="false"></textarea></section>
+      <section aria-label="General"><h1>General</h1>
+        <div class="row"><span id="s-key">Call Dive with</span><button class="record" type="button" aria-labelledby="s-key"></button></div>
+        <p class="taken" role="alert"></p>
+        ${toggle('s-login', 'Start with the computer')}</section>
     </main>`;
   const $ = <T extends HTMLElement>(selector: string) => host.querySelector(selector) as T;
   const eyes = createEyes($('.face'));
   const [record, taken, choose] = [$<HTMLButtonElement>('.record'), $('.taken'), $<HTMLSelectElement>('#s-mic')];
-  const [send, login] = [$<HTMLInputElement>('#s-send'), $<HTMLInputElement>('#s-login')];
 
-  const showKeys = () => {
-    record.innerHTML = keyNames(now.shortcut, mac)
-      .map((key) => `<kbd>${key}</kbd>`)
-      .join('');
+  let mic: Mic | null = null;
+  let page = '';
+  const quiet = () => {
+    mic?.stop();
+    mic = null;
   };
-  showKeys();
-  send.checked = now.autoSend;
-  login.checked = now.atLogin;
-  send.addEventListener('change', () => void bridge.save({ autoSend: send.checked }));
-  login.addEventListener('change', () => void bridge.save({ atLogin: login.checked }));
+  async function hear() {
+    quiet();
+    try {
+      const opened = await openMic(() => {}, eyes.voice, choose.value);
+      if (page !== 'Voice') return opened.stop();
+      mic = opened;
+      eyes.mood('listening');
+    } catch {
+      eyes.mood('failed');
+    }
+  }
+  /** The microphone is only on while its page is open. */
+  async function go(to: (typeof PAGES)[number]) {
+    page = to;
+    for (const button of host.querySelectorAll('nav button')) button.ariaCurrent = button.textContent === to ? 'page' : null;
+    for (const section of host.querySelectorAll<HTMLElement>('section')) section.hidden = section.ariaLabel !== to;
+    if (to !== 'Voice') {
+      quiet();
+      return eyes.mood(to === 'Safety' ? 'asking' : 'ready');
+    }
+    await hear();
+    if (choose.options.length > 1) return;
+    // Names are only given out once the microphone may be used.
+    for (const device of await navigator.mediaDevices.enumerateDevices()) {
+      if (device.kind === 'audioinput' && device.deviceId !== 'default' && device.label) choose.add(new Option(device.label, device.deviceId));
+    }
+    choose.value = now.microphone;
+    if (!choose.value) choose.value = '';
+  }
+  for (const [i, button] of [...host.querySelectorAll('nav button')].entries()) button.addEventListener('click', () => void go(PAGES[i] ?? 'AI'));
+  choose.addEventListener('change', () => {
+    now.microphone = choose.value;
+    void bridge.save({ microphone: choose.value });
+    void hear();
+  });
 
-  const [voice, size] = [$<HTMLInputElement>('#s-voice'), $('small')];
+  mountAi($('.choose'), bridge.ai, now);
+  for (const [id, name] of [['#s-send', 'autoSend'], ['#s-stay', 'stay'], ['#s-speak', 'speak'], ['#s-login', 'atLogin']] as const) {
+    const box = $<HTMLInputElement>(id);
+    box.checked = now[name];
+    box.addEventListener('change', () => void bridge.save({ [name]: box.checked }));
+  }
+  for (const [id, name] of [['#s-notes', 'notes'], ['#s-hidden', 'hidden']] as const) {
+    const box = $<HTMLTextAreaElement>(id);
+    box.value = now[name];
+    let typing: ReturnType<typeof setTimeout> | undefined;
+    box.addEventListener('input', () => {
+      clearTimeout(typing);
+      typing = setTimeout(() => void bridge.save({ [name]: box.value }), 300);
+    });
+  }
+  for (const radio of host.querySelectorAll<HTMLInputElement>('[name=care]')) {
+    radio.checked = radio.value === now.care;
+    radio.addEventListener('change', () => void bridge.save({ care: radio.value as Care }));
+  }
+
+  const [voice, size] = [$<HTMLInputElement>('#s-voice'), $('[for=s-voice] small')];
   voice.checked = now.voice === 'large';
   bridge.onLoading((part) => {
-    size.textContent = part === undefined ? '490 MB' : `${Math.round(part * 100)}%`;
+    size.textContent = part === undefined ? '490 MB' : `Downloading, ${Math.round(part * 100)}%`;
   });
   voice.addEventListener('change', async () => {
     voice.disabled = true;
@@ -46,6 +114,12 @@ export async function mountSettings(host: HTMLElement, bridge: SettingsBridge, m
     voice.disabled = false;
   });
 
+  const showKeys = () => {
+    record.innerHTML = keyNames(now.shortcut, mac)
+      .map((key) => `<kbd>${key}</kbd>`)
+      .join('');
+  };
+  showKeys();
   let recording = false;
   record.addEventListener('click', () => {
     recording = true;
@@ -71,27 +145,5 @@ export async function mountSettings(host: HTMLElement, bridge: SettingsBridge, m
       record.blur();
     });
   });
-
-  let mic: Mic | null = null;
-  async function hear() {
-    mic?.stop();
-    mic = null;
-    try {
-      mic = await openMic(() => {}, eyes.voice, choose.value);
-      eyes.mood('listening');
-    } catch {
-      eyes.mood('failed');
-    }
-  }
-  choose.addEventListener('change', () => {
-    void bridge.save({ microphone: choose.value });
-    void hear();
-  });
-  await hear();
-  // Names are only given out once the microphone may be used.
-  for (const device of await navigator.mediaDevices.enumerateDevices()) {
-    if (device.kind === 'audioinput' && device.deviceId !== 'default' && device.label) choose.add(new Option(device.label, device.deviceId));
-  }
-  choose.value = now.microphone;
-  if (!choose.value) choose.value = '';
+  await go('AI');
 }

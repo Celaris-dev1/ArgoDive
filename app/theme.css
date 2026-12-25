@@ -1,0 +1,199 @@
+/* White, ink and one warm colour. The colour means a single thing: Dive is live, listening or at work. */
+@font-face {
+  font-family: Geist;
+  src: url('./geist.woff2') format('woff2');
+  font-weight: 100 900;
+}
+:root {
+  color-scheme: light;
+  --white: #fff;
+  --mist: #f6f6f7;
+  --fog: #ececef;
+  --line: rgb(0 0 0 / 0.09);
+  --ink: #171717;
+  --ink-2: #525252;
+  --ink-3: #6b6b6b;
+  --live: #ff7a2f;
+  --bad: #b42318;
+  --ease: cubic-bezier(0.22, 1, 0.36, 1);
+}
+.page,
+.page *,
+.bar,
+.bar * {
+  box-sizing: border-box;
+}
+.page,
+.bar {
+  font: 400 14px/20px Geist, system-ui, sans-serif;
+  color: var(--ink);
+  -webkit-font-smoothing: antialiased;
+}
+:is(.page, .bar) :is(h1, h2, p, ul, ol, fieldset) {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  list-style: none;
+}
+:is(.page, .bar) button {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+:is(.page, .bar) :is(button, input, select, textarea):focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}
+
+/* Two buttons: the one that goes on, and the ones beside it. */
+:is(.page, .bar) :is(.strong, .soft) {
+  height: 36px;
+  padding: 0 16px;
+  border-radius: 18px;
+  font-weight: 500;
+  white-space: nowrap;
+  transition:
+    background-color 0.12s,
+    scale 0.12s;
+}
+:is(.page, .bar) .strong {
+  background: var(--ink);
+  color: var(--white);
+}
+:is(.page, .bar) .strong:hover {
+  background: #333;
+}
+:is(.page, .bar) .soft {
+  background: var(--mist);
+}
+:is(.page, .bar) .soft:hover {
+  background: var(--fog);
+}
+:is(.page, .bar) :is(.strong, .soft, .round):active {
+  scale: 0.97;
+}
+:is(.page, .bar) button:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+:is(.page, .bar) .link {
+  font-weight: 500;
+  text-decoration: underline;
+  text-decoration-color: rgb(0 0 0 / 0.25);
+  text-underline-offset: 3px;
+}
+:is(.page, .bar) .link:hover {
+  text-decoration-color: currentColor;
+}
+
+/* Fields */
+.page :where(.field, select, textarea) {
+  width: 100%;
+  height: 36px;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--white);
+  font: inherit;
+  color: inherit;
+}
+.page :is(.field, select, textarea):hover {
+  border-color: rgb(0 0 0 / 0.2);
+}
+.page :is(.field, select, textarea):focus {
+  border-color: var(--ink);
+  outline: 0;
+}
+.page textarea {
+  display: block;
+  height: 64px;
+  padding: 7px 12px;
+  resize: none;
+}
+/* Two corners make the arrow, so no picture has to be loaded for it. */
+.page select {
+  appearance: none;
+  padding-right: 32px;
+  background:
+    linear-gradient(45deg, transparent 50%, var(--ink-3) 50%) calc(100% - 17px) 15px / 5px 5px no-repeat,
+    linear-gradient(135deg, var(--ink-3) 50%, transparent 50%) calc(100% - 12px) 15px / 5px 5px no-repeat,
+    var(--white);
+  text-overflow: ellipsis;
+}
+.page ::placeholder {
+  color: var(--ink-3);
+  opacity: 1;
+}
+.page kbd {
+  display: inline-grid;
+  place-items: center;
+  min-width: 28px;
+  height: 28px;
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  border-bottom-width: 2px;
+  border-radius: 8px;
+  background: var(--white);
+  font: 500 13px/1 Geist, system-ui, sans-serif;
+}
+.page [role='switch'] {
+  appearance: none;
+  position: relative;
+  flex: none;
+  width: 40px;
+  height: 24px;
+  margin: 0;
+  border-radius: 12px;
+  background: #d4d4d8;
+  cursor: pointer;
+  transition: background-color 0.16s;
+}
+.page [role='switch']::after {
+  content: '';
+  position: absolute;
+  inset: 3px auto auto 3px;
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: var(--white);
+  box-shadow: 0 1px 2px rgb(0 0 0 / 0.2);
+  transition: transform 0.2s var(--ease);
+}
+.page [role='switch']:checked {
+  background: var(--ink);
+}
+.page [role='switch']:checked::after {
+  transform: translateX(16px);
+}
+.page [type='radio'] {
+  appearance: none;
+  flex: none;
+  width: 18px;
+  height: 18px;
+  margin: 1px 0;
+  border: 1.5px solid #a1a1aa;
+  border-radius: 50%;
+  cursor: pointer;
+  transition: border-width 0.12s;
+}
+.page [type='radio']:checked {
+  border: 5.5px solid var(--ink);
+}
+/* The strip that carries the window's own buttons */
+.page::before {
+  content: '';
+  position: fixed;
+  inset: 0 0 auto;
+  height: 40px;
+  -webkit-app-region: drag;
+}
+@media (prefers-reduced-motion: reduce) {
+  :is(.page, .bar) *,
+  .page [role='switch']::after {
+    transition: none !important;
+  }
+}

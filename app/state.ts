@@ -1,8 +1,9 @@
-import type { Mark } from '../src/engine.ts';
+import type { Care, Mark } from '../src/engine.ts';
+import type { Service } from '../src/providers.ts';
 import type { Rect } from '../src/screen.ts';
 import type { Voice } from '../src/speech.ts';
 
-export type { Mark, Rect, Voice };
+export type { Care, Mark, Rect, Service, Voice };
 
 /** What the bar shows. The main process decides it; the page only draws it. */
 export type Mode = 'rest' | 'ready' | 'working' | 'asking' | 'confirm' | 'done' | 'failed';
@@ -23,16 +24,26 @@ export interface BarState {
   deaf?: 'blocked' | 'missing';
   /** The person is using the mouse, so the work waits. */
   held?: boolean;
+  /** What was done so far for this request, in Dive's words. */
+  steps?: string[];
+  /** What would put a failure right: there is no AI yet. */
+  fix?: 'ai';
+  /** Numbers are drawn on the screen, so the next words may be one of them. */
+  numbers?: boolean;
+  /** What was asked before, newest last, for the up key. */
+  recent?: string[];
   /** Unused for a while, so the robot has left the screen until it is called. */
   away?: boolean;
 }
 
-export const REST: BarState = { mode: 'rest', text: '', mic: false, input: false, words: '' };
+export const REST: BarState = { mode: 'rest', text: '', mic: false, input: false, words: '', steps: undefined, fix: undefined, numbers: undefined };
 
 export type Drawing =
   /** `hold` keeps a ring on the spot while the person decides. */
   | { type: 'cursor'; at: Rect; press?: boolean; hold?: boolean }
   | { type: 'marks'; marks: Mark[]; avoid: Rect[] }
+  /** A small number on everything that can be pressed. */
+  | { type: 'numbers'; items: { n: number; at: Rect }[] }
   | { type: 'clear' }
   | { type: 'hide' };
 
@@ -40,7 +51,21 @@ export type Drawing =
 export const SPOTS = ['bottom', 'bottom left', 'bottom right', 'top', 'top left', 'top right'] as const;
 export type Spot = (typeof SPOTS)[number];
 
+/** Whose AI thinks: Argo's with an invite code, the person's own, or nobody's yet. */
+export type AI = { from: 'argo' | 'none' } | { from: 'own'; name: string; baseUrl: string; model: string };
+
 export interface Settings {
+  ai: AI;
+  /** What Dive asks about first. */
+  care: Care;
+  /** Goes on listening while Dive works and after, until it is quiet for a while. */
+  stay: boolean;
+  /** Reads questions and results out loud. */
+  speak: boolean;
+  /** Apps Dive never looks at, with commas between them. */
+  hidden: string;
+  /** What Dive should always keep in mind. */
+  notes: string;
   shortcut: string;
   spot: Spot;
   /** Empty for the computer's own choice. */
@@ -52,7 +77,20 @@ export interface Settings {
   /** The introduction has been finished. */
   welcomed: boolean;
 }
-export const SETTINGS: Settings = { shortcut: 'Control+Shift+Space', spot: 'bottom', microphone: '', autoSend: true, voice: 'small', welcomed: false };
+export const SETTINGS: Settings = {
+  ai: { from: 'none' },
+  care: 'risky',
+  stay: false,
+  speak: false,
+  hidden: '1Password, Bitwarden, KeePass, LastPass, Dashlane, Proton Pass, Keychain Access, Passwords',
+  notes: '',
+  shortcut: 'Control+Shift+Space',
+  spot: 'bottom',
+  microphone: '',
+  autoSend: true,
+  voice: 'small',
+  welcomed: false,
+};
 
 export interface BarBridge {
   onState(listener: (state: BarState) => void): void;
@@ -73,6 +111,8 @@ export interface BarBridge {
   /** The person started typing instead of talking. */
   typing(): void;
   again(): void;
+  /** Opens the place where an AI is chosen. */
+  chooseAi(): void;
   stop(): void;
   close(): void;
   /** The pointer is over the bar, so nothing on it may go away. */
@@ -85,8 +125,29 @@ export interface BarBridge {
   area(rect: Rect): void;
 }
 
+/** Choosing an AI, in the settings and in the introduction. A key goes in and never comes back out. */
+export interface AiBridge {
+  /** What this key or address offers. An empty key means the one that is already kept. */
+  find(key: string, address: string): Promise<Service & { models: string[] } | { wrong: string } | { needs: 'address' }>;
+  /** Models that run on this computer. */
+  local(): Promise<(Service & { models: string[] })[]>;
+  /** Tries a model, and keeps it when it works. */
+  use(service: Service, key: string, model: string): Promise<{ ms: number } | { wrong: string }>;
+  /** Tries an invite code for Argo's own AI. Empty for the one that is already kept. */
+  letIn(code: string): Promise<'good' | 'bad' | 'offline'>;
+  /** Opens the page that gives out codes. */
+  getCode(): void;
+}
+/** What the AI choice looks like now. */
+export interface AiNow {
+  ai: AI;
+  /** An invite code is kept. */
+  invited: boolean;
+}
+
 export interface SettingsBridge {
-  load(): Promise<Settings & { atLogin: boolean }>;
+  ai: AiBridge;
+  load(): Promise<Settings & AiNow & { atLogin: boolean }>;
   /** False when another program already has the shortcut. */
   save(change: Partial<Settings & { atLogin: boolean }>): Promise<boolean>;
   /** How much of the larger voice has arrived, 0 to 1. */
@@ -95,11 +156,12 @@ export interface SettingsBridge {
 
 /** The introduction: what Dive is, what it may do, and whether it hears the person. */
 export interface WelcomeBridge {
-  load(): Promise<{ letIn: boolean; settings: Settings }>;
-  /** Tries an invite code. */
-  letIn(code: string): Promise<'good' | 'bad' | 'offline'>;
-  /** Opens the page that gives out codes. */
-  getCode(): void;
+  ai: AiBridge;
+  load(): Promise<AiNow & { settings: Settings }>;
+  /** What a Mac lets Dive do; everything elsewhere. */
+  access(): Promise<Access>;
+  /** Asks the Mac for one of them. */
+  allow(what: keyof Access): void;
   /** Starts listening. False when the voice could not be downloaded. */
   talk(): Promise<boolean>;
   sound(samples: Float32Array): void;
@@ -116,6 +178,13 @@ export interface WelcomeBridge {
   onCalled(listener: () => void): void;
   /** Closes the introduction, with something to do first when the person picked it. */
   finish(task: string): void;
+}
+
+export interface Access {
+  /** Seeing the screen. */
+  see: boolean;
+  /** Clicking and typing. */
+  use: boolean;
 }
 
 /** `Control+Shift+Space` as it is printed on the keys. */
