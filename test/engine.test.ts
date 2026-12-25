@@ -457,8 +457,9 @@ test('one yes is for one time: sending is not repeated because the screen says n
   const pc = fakeComputer();
   const person = people();
   const send = act({ do: 'click', n: 2 });
-  const model = script(send, send, send, ['give_up', { text: 'x' }]);
-  await dive('answer Ada', new Screen(pc.driver), model.ask, person);
+  const model = script(send, send, send, send);
+  const outcome = await dive('answer Ada', new Screen(pc.driver), model.ask, person);
+  expect(outcome).toMatchObject({ ok: false, text: expect.stringContaining('check whether it went through') });
   expect(JSON.stringify(model.seen[2])).toContain('agreed to this once');
   expect(person.asked).toEqual(['Press "Send"', 'Press "Send" again']);
   expect(pc.ran()).toBe(2);
@@ -520,4 +521,13 @@ test('asked to be shown the way, words alone are sent back once', async () => {
   expect(JSON.stringify(model.seen[1])).toContain('they want to be shown');
   expect(drawn).toHaveLength(1);
   expect(outcome).toMatchObject({ ok: true, text: 'Press this.' });
+});
+
+test('a second message is not mistaken for sending the first one again', async () => {
+  const pc = fakeComputer();
+  const person = people();
+  const send = (text: string) => act({ do: 'type', text }, { do: 'click', n: 2 });
+  const model = script(send('Hi Ada'), send('Hi Ben'), send('Hi Cem'), ['give_up', { text: 'x' }]);
+  await dive('greet Ada, Ben and Cem', new Screen(pc.driver), model.ask, person);
+  expect(person.asked).toEqual(['Press "Send"', 'Press "Send"', 'Press "Send"']);
 });
