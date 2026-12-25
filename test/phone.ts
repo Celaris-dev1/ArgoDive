@@ -272,9 +272,13 @@ for (const [name, part] of [['phone', useThePhone], ['computer', useTheComputer]
   } catch (error) {
     check(name, false, (error as Error).message);
     await shoot(`${name}-wrong`).catch(() => {});
+    // What each part of the app is busy with goes into the phone's own log.
+    await shell(`run-as ${APP} kill -3 $(pidof ${APP})`).catch((why: Error) => console.log(why.message));
+    await sleep(2_000);
+    await Bun.write(`shots/${name}-threads.txt`, await adb('exec-out', 'su', '0', 'sh', '-c', "'cat /data/anr/* | head -c 400000'").catch(String));
   }
 }
-await Bun.write('shots/phone-log.txt', await adb('logcat', '-d', '-t', '3000'));
+await Bun.write('shots/phone-log.txt', await adb('logcat', '-d', '-t', '6000'));
 void ai.stop(true);
 console.log(process.exitCode ? 'FAILED' : 'PASSED');
 process.exit();
