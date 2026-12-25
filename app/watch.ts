@@ -13,8 +13,6 @@ export function watcher(here: string, place: (at: Rect) => Rect): Watch {
     const spot = place(at);
     const display = displays.getDisplayMatching({ x: Math.round(spot.x), y: Math.round(spot.y), width: Math.max(Math.round(spot.w), 1), height: Math.max(Math.round(spot.h), 1) });
     const { bounds } = display;
-    // The pointer can only be sent to the main one.
-    if (within && display.id !== displays.getPrimaryDisplay().id) throw new DriverError('Following only works on the main screen.');
     const own = session.fromPartition('sight');
     own.setPermissionRequestHandler((_, permission, answer) => answer(permission === 'display-capture'));
     own.setDisplayMediaRequestHandler((_, answer) => {
@@ -42,7 +40,7 @@ export function watcher(here: string, place: (at: Rect) => Rect): Watch {
       newest = null;
       if (!spot || signal?.aborted) return void (busy = false);
       busy = true;
-      react(spot).then((over) => (over === true ? end() : go()), end);
+      react(onScreen({ x: bounds.x + spot.x * bounds.width, y: bounds.y + spot.y * bounds.height })).then((over) => (over === true ? end() : go()), end);
     };
     const seen = (event: Electron.IpcMainEvent, spot?: { x: number; y: number }) => {
       if (event.sender !== webContents || count >= times || signal?.aborted) return;
@@ -76,6 +74,8 @@ export function watcher(here: string, place: (at: Rect) => Rect): Watch {
     }
   };
 }
+
+const onScreen = (at: { x: number; y: number }) => (process.platform === 'win32' ? displays.dipToScreenPoint({ x: Math.round(at.x), y: Math.round(at.y) }) : { x: Math.round(at.x), y: Math.round(at.y) });
 
 /** The driver speaks in real pixels; windows are laid out in scaled ones. */
 export function toLayout(at: Rect): Rect {

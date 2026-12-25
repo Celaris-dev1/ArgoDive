@@ -7,6 +7,8 @@ import { DriverError, resultText } from './driver.ts';
 import { MADE, SAVED } from './folders.ts';
 import { isTerminal } from './safety.ts';
 import type { Driver, DriverResult } from './driver.ts';
+import { canHold } from './hands.ts';
+import type { Button, Hands } from './hands.ts';
 
 export interface Window {
   app: string;
@@ -50,7 +52,7 @@ export interface Look {
 
 /**
  * Follows a spot of the screen live, and says how often it changed; `react` is called each time.
- * With `within`, it follows the thing at that spot instead: `react` gets every place it moves to, in parts of the screen, until it says true.
+ * With `within`, it follows the thing at that spot instead: `react` gets every place it moves to, until it says true.
  */
 export type Watch = (at: Rect, react: (to?: { x: number; y: number }) => Promise<unknown>, until: { times: number; ms: number; within?: Rect }, signal?: AbortSignal) => Promise<number>;
 
@@ -70,6 +72,8 @@ export type Action =
   | { do: 'react'; n?: number; x?: number; y?: number; w?: number; h?: number; keys?: string; times: number; seconds: number }
   /** Keeps the pointer on something that moves, and clicks it when `clicks` is not 0. */
   | { do: 'follow'; n?: number; x?: number; y?: number; w?: number; h?: number; along?: 'x' | 'y'; clicks: number; seconds: number }
+  /** Keeps keys and a mouse button down for a while, and turns the view meanwhile: walking, digging and looking around in a game. */
+  | { do: 'hold'; keys: string[]; button?: Button; dx: number; dy: number; ms: number }
   | { do: 'screen' }
   | { do: 'see' }
   | { do: 'wait'; ms?: number };
@@ -78,6 +82,7 @@ export type Action =
 const REAL_KEYS = { delivery_mode: 'foreground' };
 /** What the driver says when a Windows app, such as Notepad, takes neither quiet keys nor a direct text change. */
 const NO_QUIET_KEYS = /ignored by this target's input pipeline/;
+const NOT_KEPT = /did not confirm the value/;
 const NO_DIRECT_TEXT = /does not implement ValuePattern/;
 /** The driver rests after every letter, which a Mac does not need. */
 const TYPING = process.platform === 'darwin' ? { delay_ms: 0 } : {};
@@ -101,10 +106,12 @@ const MAX_TREE_CHARS = 30_000;
 const MAX_PICTURE_SIDE = 1280;
 /** An app that has not redrawn yet gets one more moment before we say nothing changed. */
 const SETTLE_MS = 350;
-const FRONT_WAIT_MS = 600;
+const FRONT_WAIT_MS = 900;
 const OPEN_WAIT_MS = 8_000;
 const DRAW_WAIT_MS = 3_000;
 /** How long the save window gets to come up, and the file to be written. */
+/** A press this short is seen by everything that looks for one. */
+const TAP_MS = 12;
 /** A click needs a moment to do something before it is worth another one. */
 const CLICK_AGAIN_MS = 120;
 const SAVE_WAIT_MS = 2_500;
@@ -156,7 +163,7 @@ export class Screen {
     private readonly driver: Driver,
     /** Windows Dive must not use, such as the terminal it was started from. */
     private hidden: ReadonlySet<number> = new Set(),
-    readonly own: { /** Programs that ignored quiet input; their windows are brought to the front from then on. */ needsFront?: Set<string>; /** What the model should always know: where the person keeps things, and what they asked to be kept in mind. */ about?: string; /** Apps Dive never looks at. */ isPrivate?: (app: string) => boolean; /** Corrects a guessed path. */ rightPath?: (text: string) => string; makeFolder?: (path: string) => Promise<string>; watch?: Watch; /** The real path behind one such as `~/Desktop/plan.txt`. */ whole?: (path: string) => string; pid?: number; lighten?: Lighten; aside?: <T>(look: () => Promise<T>) => Promise<T> } = {},
+    readonly own: { /** Programs that ignored quiet input; their windows are brought to the front from then on. */ needsFront?: Set<string>; /** What the model should always know: where the person keeps things, and what they asked to be kept in mind. */ about?: string; /** Apps Dive never looks at. */ isPrivate?: (app: string) => boolean; /** Corrects a guessed path. */ rightPath?: (text: string) => string; makeFolder?: (path: string) => Promise<string>; watch?: Watch; hands?: () => Promise<Hands>; /** The real path behind one such as `~/Desktop/plan.txt`. */ whole?: (path: string) => string; pid?: number; lighten?: Lighten; aside?: <T>(look: () => Promise<T>) => Promise<T> } = {},
   ) {
     this.needsFront = own.needsFront ?? new Set();
   }
@@ -179,7 +186,7 @@ export class Screen {
     const rows = result.structuredContent?.windows;
     if (!Array.isArray(rows)) return [];
     const isPrivate = (row: Record<string, unknown>) => this.own.isPrivate?.(String(row.app_name ?? '')) ?? false;
-    const open = (rows as Record<string, unknown>[]).filter((row) => Number(row.layer ?? 0) === 0 && !this.hidden.has(Number(row.window_id)) && Number(row.pid) !== this.own.pid);
+    const open = (rows as Record<string, unknown>[]).filter((row) => Number(row.layer ?? 0) === 0 && Number(row.pid) > 0 && !this.hidden.has(Number(row.window_id)) && Number(row.pid) !== this.own.pid);
     this.covered = String(open.find((row) => isPrivate(row) && row.is_on_screen !== false && !isAway(row.bounds))?.app_name ?? '');
     return open
       .filter((row) => !isPrivate(row) && !(row.app_name === PANELS && row.is_on_screen === false))
@@ -334,7 +341,7 @@ export class Screen {
   async act(actions: readonly Action[], signal?: AbortSignal): Promise<{ report: string; look: Look; stuck: boolean }> {
     const before = this.last ?? (await this.look(signal));
     // How it looked before, for things that change without a word changing. It is ready long before the model has answered.
-    if (actions.some((action) => !['open', 'folder', 'save', 'react', 'follow', 'screen', 'see', 'wait'].includes(action.do))) await this.see(signal);
+    if (actions.some((action) => !['open', 'folder', 'save', 'react', 'follow', 'hold', 'screen', 'see', 'wait'].includes(action.do))) await this.see(signal);
     const known = new Set(before.windows.map((w) => w.id));
     const notes: string[] = [];
     let steps: Step[] = [];
@@ -369,6 +376,11 @@ export class Screen {
         const rows = Array.isArray(done) ? (done as { ok?: boolean; message?: string; popup?: unknown }[]) : [];
         this.popup = findPopup(result.structuredContent) ?? null;
         ran += rows.filter((row) => row.ok).length;
+        // Safari, for one, takes a new value for a field and does nothing with it.
+        for (const [i, row] of rows.entries()) {
+          const one = left[i];
+          if (row.ok && one?.tool === 'set_value' && NOT_KEPT.test(row.message ?? '')) await this.retype(one, signal);
+        }
         const failed = rows.find((row) => row.ok === false);
         const step = batch[ran];
         if (failed && step && (await this.byHand(step, failed.message ?? '', signal))) {
@@ -417,6 +429,10 @@ export class Screen {
             there = actions.length === 1;
             continue;
           }
+        } else if (action.do === 'hold') {
+          await flush();
+          if (!stopped) await this.hold(action, signal);
+          continue;
         } else if (action.do === 'react' || action.do === 'follow') {
           await flush();
           if (!stopped) notes.push(await (action.do === 'react' ? this.react(action, signal) : this.follow(action, signal)));
@@ -531,6 +547,15 @@ export class Screen {
         if (signal?.aborted || !(error instanceof DriverError)) throw error;
         return false;
       });
+      const typed = steps.at(-1);
+      // On a Mac the driver takes a while for every letter.
+      if (front && process.platform === 'darwin' && this.own.hands && typed?.tool === 'type_text' && !('element_token' in typed.args)) {
+        const before = steps.length > 1 ? await this.run(steps.slice(0, -1), signal) : undefined;
+        const done = (before?.structuredContent?.steps ?? []) as { ok?: boolean }[];
+        if (before?.isError || done.some(({ ok }) => ok === false)) return before as DriverResult;
+        await this.write(String(typed.args.text), signal);
+        return { structuredContent: { steps: [...done, { ok: true }] } };
+      }
       if (front) return this.driver.call('run_steps', { steps: steps.map(({ tool, args: { delivery_mode: _, ...args } }) => ({ tool, args: { ...args, scope: 'desktop' } })) }, signal);
     }
     return this.driver.call(
@@ -545,32 +570,45 @@ export class Screen {
     );
   }
 
+  /** Presses keys in whatever is in front. */
+  private press(keys: string[], signal?: AbortSignal): Promise<DriverResult> {
+    return keys.length > 1 ? this.call('hotkey', { keys, scope: 'desktop' }, signal) : this.call('press_key', { key: keys[0], scope: 'desktop' }, signal);
+  }
+
+  /** Types into whatever is in front. */
+  private async write(text: string, signal?: AbortSignal): Promise<void> {
+    const hands = process.platform === 'darwin' ? await this.own.hands?.() : undefined;
+    if (hands?.type) await hands.type(text);
+    else await this.call('type_text', { text, scope: 'desktop', ...TYPING }, signal);
+  }
+
   /** Does a step the app refused the way a person would, with the window in front; false when that would not help. */
   private async byHand(step: Step, refusal: string, signal?: AbortSignal): Promise<boolean> {
-    const press = (keys: string[]) =>
-      keys.length > 1
-        ? this.call('hotkey', { keys, scope: 'desktop' }, signal)
-        : this.call('press_key', { key: keys[0], scope: 'desktop' }, signal);
     if (/window_minimized/.test(refusal)) {
       await this.toFront(signal);
       throw new DriverError(WAS_AWAY);
     }
     if (NO_QUIET_KEYS.test(refusal) && (step.tool === 'hotkey' || step.tool === 'press_key')) {
       await this.toFront(signal);
-      await press(Array.isArray(step.args.keys) ? (step.args.keys as string[]) : [String(step.args.key)]);
+      await this.press(Array.isArray(step.args.keys) ? (step.args.keys as string[]) : [String(step.args.key)], signal);
       return true;
     }
     const target = step.args.element_token;
     if (!NO_DIRECT_TEXT.test(refusal) || step.tool !== 'set_value' || typeof target !== 'string') return false;
-    if (!TEXT_AREA.test(this.label(Number(target.split(':')[1])))) return false;
+    return TEXT_AREA.test(this.label(Number(target.split(':')[1]))) && this.retype(step, signal);
+  }
+
+  /** Replaces what is in a field the way a person would. */
+  private async retype(step: Step, signal?: AbortSignal): Promise<boolean> {
+    const target = step.args.element_token;
     const clicked = await this.run([{ tool: 'click', args: { element_token: target, count: 1, ...REAL_KEYS } }], signal);
     if (clicked.isError) return false;
     // Everything in the field is about to be replaced, so make sure the keys go to this window.
     await this.toFront(signal);
-    await press([process.platform === 'darwin' ? 'cmd' : 'ctrl', 'a']);
+    await this.press([process.platform === 'darwin' ? 'cmd' : 'ctrl', 'a'], signal);
     const text = String(step.args.value);
-    if (text) await this.call('type_text', { text, scope: 'desktop', ...TYPING }, signal);
-    else await press(['delete']);
+    if (text) await this.write(text, signal);
+    else await this.press(['delete'], signal);
     return true;
   }
 
@@ -578,11 +616,15 @@ export class Screen {
   private async toFront(signal?: AbortSignal): Promise<void> {
     if (!this.current) throw new DriverError('No window is open.');
     if (this.popup !== null) return;
-    await this.call('bring_to_front', { pid: this.current.pid, window_id: this.current.id }, signal);
-    // A Mac says yes before the window is really there.
-    for (const until = Date.now() + FRONT_WAIT_MS; (await this.windows(signal))[0]?.id !== this.current.id; ) {
-      if (Date.now() > until) throw new DriverError('Another window is in front.');
-      await sleep(40, signal);
+    const { pid, id } = this.current;
+    // A Mac says yes before the window is really there, and sometimes only does it when asked again.
+    for (const until = Date.now() + FRONT_WAIT_MS; ; ) {
+      await this.call('bring_to_front', { pid, window_id: id }, signal);
+      for (let i = 0; i < 5; i++) {
+        if ((await this.windows(signal))[0]?.id === id) return;
+        if (Date.now() > until) throw new DriverError('Another window is in front.');
+        await sleep(40, signal);
+      }
     }
   }
 
@@ -599,7 +641,7 @@ export class Screen {
     return `${this.snapshot}:${n}`;
   }
 
-  private step(action: Exclude<Action, { do: 'folder' | 'save' | 'react' | 'follow' | 'menu' | 'open' | 'window' | 'screen' | 'see' | 'wait' }>): Step {
+  private step(action: Exclude<Action, { do: 'folder' | 'save' | 'react' | 'follow' | 'hold' | 'menu' | 'open' | 'window' | 'screen' | 'see' | 'wait' }>): Step {
     switch (action.do) {
       case 'click': {
         const at =
@@ -645,31 +687,32 @@ export class Screen {
     if (!at) throw new DriverError('That spot is not known. Use see first, then give x and y.');
     if (!this.whole) await this.toFront(signal);
     const keys = action.keys?.split('+').map((key) => key.trim().toLowerCase()).filter(Boolean) ?? [];
+    const hands = keys.length === 1 && canHold(keys[0] ?? '') && !/^[a-z0-9]$/.test(keys[0] ?? '') ? await this.own.hands?.() : undefined;
     const press = async () => {
-      if (keys.length > 1) await this.call('hotkey', { keys, scope: 'desktop' }, signal);
-      else if (keys.length === 1) await this.call('press_key', { key: keys[0], scope: 'desktop' }, signal);
+      if (hands) {
+        hands.key(keys[0] ?? '', true);
+        await sleep(TAP_MS);
+        hands.key(keys[0] ?? '', false);
+      } else if (keys.length > 0) await this.press(keys, signal);
     };
     const count = await this.own.watch(at, press, { times: action.times, ms: action.seconds * 1000 }, signal);
     return `It changed ${count} of ${action.times} times${keys.length > 0 ? `; ${action.keys} was pressed at once each time` : ''}.`;
   }
 
   private async follow(action: Extract<Action, { do: 'follow' }>, signal?: AbortSignal): Promise<string> {
-    if (!this.own.watch) throw new DriverError('Following only works in the app.');
+    if (!this.own.watch || !this.own.hands) throw new DriverError('Following only works in the app.');
     const at = this.place(action);
     if (!at || at.w < 2 || at.h < 2 || !this.view) throw new DriverError('That spot is not known. Use see first, then give x, y, w and h of the thing.');
     // Never outside the window that was looked at.
     const within = this.whole ? { ...this.view, h: this.view.h || (this.last?.picture?.height ?? 0) * this.view.scale } : this.view;
     if (!this.whole) await this.toFront(signal);
-    // The driver counts in the pixels of its own picture of the whole screen.
-    const { structuredContent: full } = await this.call('get_desktop_state', { max_image_dimension: 0 }, signal);
-    const [width, height] = [Number(full?.screenshot_width ?? full?.screen_width), Number(full?.screenshot_height ?? full?.screen_height)];
-    if (!(width > 0 && height > 0)) throw new DriverError('The size of the screen is not known.');
+    const hands = await this.own.hands();
     let clicks = 0;
     let clicked = 0;
     let hit = { x: Number.NEGATIVE_INFINITY, y: 0 };
     let line: number | undefined;
     const go = async (to = { x: 0, y: 0 }) => {
-      const spot = { x: Math.round(to.x * width), y: Math.round(to.y * height) };
+      const spot = { ...to };
       if (action.along) {
         line ??= action.along === 'x' ? spot.y : spot.x;
         spot[action.along === 'x' ? 'y' : 'x'] = line;
@@ -680,15 +723,54 @@ export class Screen {
         clicked = Date.now();
         hit = spot;
         clicks += 1;
-        await this.call('click', { ...spot, scope: 'desktop' }, signal);
+        hands.to(spot.x, spot.y);
+        hands.button('left', true);
+        await sleep(TAP_MS);
+        hands.button('left', false);
         return clicks >= action.clicks;
       }
-      await this.call('move_cursor', { ...spot, scope: 'desktop' }, signal);
+      hands.to(spot.x, spot.y);
       return false;
     };
     const seen = await this.own.watch(at, go, { times: Number.POSITIVE_INFINITY, ms: action.seconds * 1000, within }, signal);
     if (seen === 0) return 'It was not seen again after the start.';
     return `Followed it${action.clicks > 0 ? ` and clicked it ${clicks} times` : ''}.`;
+  }
+
+  private async hold({ keys, button, dx, dy, ms }: Extract<Action, { do: 'hold' }>, signal?: AbortSignal): Promise<void> {
+    if (!this.own.hands) throw new DriverError('Holding keys only works in the app.');
+    // A window that lists its parts is not a game, and there the button would press whatever is under the pointer.
+    if (button && this.rows().filter(({ label }) => NAMED.test(label) && !FRAME.test(label)).length > 0) throw new DriverError('Holding a mouse button is only for games. Use click here.');
+    // The person may have gone to another window, and a held key must not land there.
+    if (!this.whole && (await this.windows(signal))[0]?.id !== this.current?.id) await this.toFront(signal);
+    const hands = await this.own.hands();
+    const down: (() => void)[] = [];
+    try {
+      for (const key of keys) {
+        down.push(() => hands.key(key, false));
+        hands.key(key, true);
+      }
+      if (button) {
+        down.push(() => hands.button(button, false));
+        hands.button(button, true);
+      }
+      const from = performance.now();
+      // Turning takes no longer than it has to, and never one big jump, which games may ignore.
+      const turning = Math.min(ms, Math.max(Math.abs(dx), Math.abs(dy)) / 3);
+      const moved = { x: 0, y: 0 };
+      for (let part = 0; (dx || dy) && part < 1; ) {
+        part = turning > 0 ? Math.min((performance.now() - from) / turning, 1) : 1;
+        const [x, y] = [Math.round(dx * part), Math.round(dy * part)];
+        if (x !== moved.x || y !== moved.y) hands.move(x - moved.x, y - moved.y);
+        moved.x = x;
+        moved.y = y;
+        await sleep(8, signal);
+      }
+      await sleep(Math.max(ms - (performance.now() - from), 0), signal);
+    } finally {
+      // Whatever happens, nothing stays down.
+      for (const up of down.reverse()) up();
+    }
   }
 
   private holdsText(): boolean {
@@ -703,9 +785,8 @@ export class Screen {
     const written = () => stat(target).then(({ mtimeMs }) => mtimeMs, () => 0);
     const before = await written();
     const mac = process.platform === 'darwin';
-    const press = (...keys: string[]) =>
-      keys.length > 1 ? this.call('hotkey', { keys, scope: 'desktop' }, signal) : this.call('press_key', { key: keys[0], scope: 'desktop' }, signal);
-    const type = (text: string) => this.call('type_text', { text, scope: 'desktop', ...TYPING }, signal);
+    const press = (...keys: string[]) => this.press(keys, signal);
+    const type = (text: string) => this.write(text, signal);
     const open = new Set((await this.windows(signal)).map(({ id }) => id));
     const wait = async <T>(find: () => Promise<T | undefined>, ms = SAVE_WAIT_MS): Promise<T | undefined> => {
       for (const until = Date.now() + ms; ; ) {
@@ -833,6 +914,8 @@ function needsNoLook(action: Action): boolean {
 
 /** Some apps show their picture but do not say what is in it. */
 const NAMED = /^(?:push |toggle |radio |split )?(?:button|link|hyperlink|menu item|menuitem|tab|tab item|check ?box|radio|list item|ax(?:button|link|checkbox|radiobutton|menuitem))\b.*"[^"]+"/i;
+/** The buttons every window has on Windows. */
+const FRAME = /"(?:minimize|maximize|restore|close|system)"/i;
 const NO_NUMBERS = 'This window gives no numbers. Point with x and y from the picture, or press keys.';
 const WAS_AWAY = 'That window had been put away. It is open again now; use the newest list.';
 const plain = (message: string) => (message.includes('has no rows') ? NO_NUMBERS : message);

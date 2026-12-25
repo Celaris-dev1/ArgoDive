@@ -561,16 +561,14 @@ test('only harmless keys are pressed over and over without asking', () => {
 
 test('following keeps the pointer on the thing, and clicks again as soon as it is somewhere else', async () => {
   const pc = fakeComputer();
-  const driver: typeof pc.driver = {
-    ...pc.driver,
-    call: async (tool, args) => (tool === 'get_desktop_state' ? { structuredContent: { screenshot_width: 1000, screenshot_height: 500 } } : pc.driver.call(tool, args)),
-  };
   const asked: unknown[] = [];
-  const screen = new Screen(driver, undefined, {
+  const did: string[] = [];
+  const screen = new Screen(pc.driver, undefined, {
+    hands: async () => ({ key() {}, move() {}, to: (x) => did.push(`to ${x}`), button: (which, down) => did.push(`${which} ${down}`) }),
     watch: async (at, go, until) => {
       asked.push(at, until);
       const over: unknown[] = [];
-      for (const x of [0.1, 0.1, 0.5]) over.push(await go({ x, y: 0.5 }));
+      for (const x of [100, 100, 500]) over.push(await go({ x, y: 50 }));
       asked.push(over);
       return 3;
     },
@@ -580,9 +578,30 @@ test('following keeps the pointer on the thing, and clicks again as soon as it i
   const follow = toAction({ do: 'follow', x: 10, y: 20, w: 8, h: 8, clicks: 2, seconds: 5 }) as Action;
   const { report } = await screen.act([follow]);
   expect(asked).toEqual([{ x: 10, y: 20, w: 8, h: 8 }, { times: Number.POSITIVE_INFINITY, ms: 5000, within: { x: 0, y: 0, w: 100, h: 80, scale: 1 } }, [false, false, true]]);
-  expect(pc.calls.filter(({ tool }) => tool === 'click' || tool === 'move_cursor').map(({ tool, args }) => [tool, args.x])).toEqual([['click', 100], ['move_cursor', 100], ['click', 500]]);
+  expect(did).toEqual(['to 100', 'left true', 'left false', 'to 100', 'to 500', 'left true', 'left false']);
   expect(report).toBe('Followed it and clicked it 2 times.');
   // Nobody sees where it goes, so clicking along needs a yes, and a spot without a size is nothing to follow.
   expect([judge([follow], 'Game', () => '').kind, judge([{ ...follow, clicks: 0 } as Action], 'Game', () => '').kind]).toEqual(['ask', 'ok']);
   expect(toAction({ do: 'follow', x: 10, y: 20 })).toBeNull();
+});
+
+test('what is held is always let go, and only games have a mouse button held', async () => {
+  const did: string[] = [];
+  const own = { hands: async () => ({ to() {}, move: (dx: number, dy: number) => did.push(`move ${dx} ${dy}`), key: (name: string, down: boolean) => did.push(`${name} ${down}`), button: (which: string, down: boolean) => did.push(`${which} ${down}`) }) };
+  const screen = new Screen(fakeComputer().driver, undefined, own);
+  await screen.look();
+  const walk = toAction({ do: 'hold', keys: 'W+space', ms: 30 }) as Action;
+  expect((await screen.act([walk])).report).toBe('Done.');
+  expect(did).toEqual(['w true', 'space true', 'space false', 'w false']);
+  did.length = 0;
+  const stop = AbortSignal.timeout(20);
+  await screen.act([{ do: 'hold', keys: ['w'], dx: 0, dy: 0, ms: 5000 }], stop).catch(() => {});
+  expect(did).toEqual(['w true', 'w false']);
+  expect((await screen.act([{ do: 'hold', keys: [], button: 'left', dx: 0, dy: 0, ms: 10 }])).report).toContain('Use click here');
+  did.length = 0;
+  await screen.act([{ do: 'hold', keys: [], dx: 30, dy: -9, ms: 0 }]);
+  const moves = did.map((each) => each.split(' ').slice(1).map(Number));
+  expect([0, 1].map((i) => moves.reduce((sum, move) => sum + (move[i] ?? 0), 0))).toEqual([30, -9]);
+  expect(toAction({ do: 'hold', keys: 'enter' })).toBeNull();
+  expect([judge([walk], 'Game', () => '').kind, judge([walk], 'Slack', () => '').kind, judge([{ do: 'hold', keys: ['ctrl', 'w'], dx: 0, dy: 0, ms: 9 }], 'Game', () => '').kind]).toEqual(['ok', 'ask', 'ask']);
 });

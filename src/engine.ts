@@ -2,6 +2,7 @@
 import { MADE } from './folders.ts';
 import { asBefore, learn, learnable, plainAnswer, recall } from './habits.ts';
 import type { HabitStep, Memory } from './habits.ts';
+import { canHold } from './hands.ts';
 import { elsewhere, instant } from './instant.ts';
 import { again, numbered, numberSaid, wantsNumbers } from './numbers.ts';
 import { isTerminal, judge, overwrites, replaces, unsaves } from './safety.ts';
@@ -129,9 +130,9 @@ const ACT: Tool = {
             properties: {
               do: {
                 type: 'string',
-                enum: ['click', 'type', 'set', 'keys', 'menu', 'scroll', 'open', 'window', 'folder', 'save', 'react', 'follow', 'screen', 'see', 'wait'],
+                enum: ['click', 'type', 'set', 'keys', 'menu', 'scroll', 'open', 'window', 'folder', 'save', 'react', 'follow', 'hold', 'screen', 'see', 'wait'],
                 description:
-                  'type: add text where the cursor is, or in n. set: replace all text in n; for fields, not for documents that already hold text. keys: press keys such as enter or ctrl+l. menu: run an item of the menu bar by its path. open: start an app or a web address. window: switch to an open window by title. folder: make a new folder in Desktop, Documents or Downloads. save: save a new document under its whole path; it handles the save window. react: watch n (or x, y, w, h) live and press keys the instant it looks different, times over, for at most seconds; without keys it only waits for the change. Use it when timing matters, such as in a game, or to wait for something to finish. follow: keep the pointer on the moving thing at x, y, w, h (a tight box around it), or on others that look the same; clicks also clicks it that often; along keeps the pointer on one line, as for a paddle. screen: show the whole screen. see: get a picture of this window.',
+                  'type: add text where the cursor is, or in n. set: replace all text in n; for fields, not for documents that already hold text. keys: press keys such as enter or ctrl+l. menu: run an item of the menu bar by its path. open: start an app or a web address. window: switch to an open window by title. folder: make a new folder in Desktop, Documents or Downloads. save: save a new document under its whole path; it handles the save window. react: watch n (or x, y, w, h) live and press keys the instant it looks different, times over, for at most seconds; without keys it only waits for the change. Use it when timing matters, such as in a game, or to wait for something to finish. follow: keep the pointer on the moving thing at x, y, w, h (a tight box around it), or on others that look the same; clicks also clicks it that often; along keeps the pointer on one line, as for a paddle. hold: in a game, keep keys (such as w or w+space) and a mouse button down for ms, and turn the view by dx and dy meanwhile; right and down are positive. screen: show the whole screen. see: get a picture of this window.',
               },
               n: { type: 'integer', description: 'Number of the target.' },
               x: { type: 'number' },
@@ -145,7 +146,9 @@ const ACT: Tool = {
               amount: { type: 'integer' },
               name: { type: 'string', description: 'For open: app name or web address. For folder and save: the whole path.' },
               title: { type: 'string', description: 'For window.' },
-              ms: { type: 'integer', description: 'For wait.' },
+              ms: { type: 'integer', description: 'For wait and hold.' },
+              dx: { type: 'integer', description: 'For hold.' },
+              dy: { type: 'integer', description: 'For hold.' },
               w: { type: 'number', description: 'For react and follow.' },
               h: { type: 'number', description: 'For react and follow.' },
               times: { type: 'integer', description: 'For react: 1 when left out.' },
@@ -778,6 +781,12 @@ export function toAction(value: unknown): Action | null {
       if (!('n' in n) && !(x !== undefined && y !== undefined && w && h)) return null;
       const most = (key: string, usual: number, limit: number) => Math.min(Math.max(Math.trunc(num(key) ?? usual), 0), limit);
       return { do: 'follow', ...('n' in n ? n : { x, y, w, h }), ...(v.along === 'x' || v.along === 'y' ? { along: v.along } : {}), clicks: most('clicks', 0, 1000), seconds: Math.max(most('seconds', 30, 600), 1) };
+    }
+    case 'hold': {
+      const keys = typeof v.keys === 'string' ? v.keys.toLowerCase().split('+').map((key) => key.trim()).filter(Boolean) : [];
+      const by = (key: string) => Math.min(Math.max(Math.round(num(key) ?? 0), -4000), 4000);
+      const hold = { do: 'hold' as const, keys, ...(v.button === 'left' || v.button === 'right' ? { button: v.button as 'left' | 'right' } : {}), dx: by('dx'), dy: by('dy'), ms: Math.min(Math.max(Math.round(num('ms') ?? 100), 0), 10_000) };
+      return keys.every(canHold) && (keys.length > 0 || hold.button || hold.dx || hold.dy) ? hold : null;
     }
     case 'screen':
     case 'see':

@@ -4,7 +4,7 @@ import { cp, mkdir, rm } from 'node:fs/promises';
 const out = 'build';
 await rm(out, { recursive: true, force: true });
 await mkdir(out);
-const external = ['electron', 'sherpa-onnx-node'];
+const external = ['electron', 'sherpa-onnx-node', 'koffi'];
 const make = async (options: Bun.BuildConfig) => {
   const result = await Bun.build({ outdir: out, ...options });
   if (!result.success) throw new AggregateError(result.logs);

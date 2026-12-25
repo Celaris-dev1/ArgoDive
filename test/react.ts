@@ -4,6 +4,7 @@ import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { toLayout, watcher } from '../app/watch.ts';
 import { startDriver } from '../src/driver.ts';
+import { hands } from '../src/hands.ts';
 import { ensureDriver } from '../src/install.ts';
 import { Screen } from '../src/screen.ts';
 
@@ -26,7 +27,7 @@ async function run(): Promise<string> {
   const times: number[] = [];
   ipcMain.on('key', (_, ms: number) => times.push(ms));
   try {
-    const screen = new Screen(driver, undefined, { watch: watcher(import.meta.dirname, toLayout) });
+    const screen = new Screen(driver, undefined, { watch: watcher(import.meta.dirname, toLayout), hands });
     await screen.look();
     const { look } = await screen.act([{ do: 'window', title: 'Reaction test' }]);
     await screen.see();

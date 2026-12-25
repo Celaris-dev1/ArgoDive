@@ -29,6 +29,7 @@
   },
   "dependencies": {
     "electron-updater": "6.8.11",
+    "koffi": "3.5.1",
     "sherpa-onnx-node": "^2.0.4"
   },
   "main": "build/main.js",

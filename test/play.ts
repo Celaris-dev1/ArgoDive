@@ -4,6 +4,7 @@ import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { toLayout, watcher } from '../app/watch.ts';
 import { startDriver } from '../src/driver.ts';
+import { hands } from '../src/hands.ts';
 import { ensureDriver } from '../src/install.ts';
 import { Screen } from '../src/screen.ts';
 import type { Action } from '../src/screen.ts';
@@ -40,7 +41,7 @@ async function run(): Promise<string> {
   app.focus({ steal: true });
   const driver = await startDriver(process.env.DIVE_DRIVER ?? (await ensureDriver(homedir())), join(tmpdir(), 'dive-play'));
   try {
-    const screen = new Screen(driver, undefined, { watch: watcher(import.meta.dirname, toLayout) });
+    const screen = new Screen(driver, undefined, { watch: watcher(import.meta.dirname, toLayout), hands });
     async function play(game: string, more: Partial<Extract<Action, { do: 'follow' }>>, seconds: number): Promise<Score & { report: string }> {
       page.webContents.send('game', game);
       await sleep(200);

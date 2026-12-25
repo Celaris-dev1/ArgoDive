@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import { resultText, startDriver } from '../src/driver.ts';
 import type { Driver } from '../src/driver.ts';
 import { keeping, SAVED } from '../src/folders.ts';
+import { hands } from '../src/hands.ts';
 import { ensureDriver } from '../src/install.ts';
 import { Screen } from '../src/screen.ts';
 import type { Look } from '../src/screen.ts';
@@ -40,7 +41,7 @@ const driver: Driver = {
 };
 let failed = '';
 try {
-  const screen = new Screen(driver, undefined, keeping());
+  const screen = new Screen(driver, undefined, { ...keeping(), hands });
   if (mac) console.log('permissions', JSON.stringify((await real.call('check_permissions')).structuredContent));
   console.log('windows', (await screen.windows()).map((w) => `${w.title} (${w.app})`));
   await timed('first look', () => screen.look());

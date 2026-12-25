@@ -7,9 +7,11 @@ files:
   - build/**
   - package.json
   - CREDITS.md
-# The voice engine is made of real files that the computer has to load by itself.
+# The voice engine and the part that holds keys are real files that the computer has to load by itself.
 asarUnpack:
   - node_modules/sherpa-onnx-*/**
+  - node_modules/koffi/**
+  - node_modules/@koromix/**
 # Where the installed app looks for newer versions.
 publish:
   provider: github
