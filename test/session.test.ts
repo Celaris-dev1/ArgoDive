@@ -218,6 +218,35 @@ describe('session', () => {
     expect(seen.at(-1)).toMatchObject({ mode: 'done', text: 'Stopped', mic: false });
   });
 
+  test('quitting puts everything away at once, and nothing of it comes back', async () => {
+    const past: number[] = [];
+    let late: (() => void) | undefined;
+    const { session, now, seen } = talk(async (_, hooks, signal, before) => {
+      past.push(before.length);
+      if (before.length > 0) return { ok: true, text: 'Second', steps: 0 };
+      late = () => hooks.event?.({ type: 'step', saying: 'Too late', actions: [], thinkMs: 0 });
+      await hooks.confirm('Send it');
+      signal.throwIfAborted();
+      return { ok: true, text: 'First', steps: 1 };
+    });
+    say(session, 'send it');
+    await tick();
+    expect(now().mode).toBe('confirm');
+    const shown = seen.length;
+    session.quit();
+    late?.();
+    await tick();
+    expect(seen.slice(shown).map(({ mode }) => mode)).toEqual(['rest']);
+    session.open(true);
+    session.quit();
+    expect(now()).toMatchObject({ mode: 'rest', mic: false, input: false });
+    // What was asked for is still known.
+    say(session, 'and now this');
+    await tick();
+    expect(now()).toMatchObject({ mode: 'done', text: 'Second' });
+    expect(past).toEqual([0, 1]);
+  });
+
   test('after numbers are shown, the next thing said is one of them', async () => {
     const past: unknown[] = [];
     const numbers = [{ n: 1, label: 'button "Save"', at: { x: 0, y: 0, w: 9, h: 9 } }];

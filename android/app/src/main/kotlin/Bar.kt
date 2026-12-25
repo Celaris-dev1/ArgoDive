@@ -18,8 +18,10 @@ import kotlin.math.roundToInt
 private const val ROOM_DP = 440
 /** Where the eyes wait at first, counted from below, out of the way of thumbs and buttons. */
 private const val WAITS_AT = 0.38f
+private const val APPEARS_AFTER_MS = 50L
+private const val APPEARS_MS = 140L
 
-/** Dive's bar over the other apps. Its window is never larger than what can be seen of it, so everything else can still be touched. */
+/** Dive's bar over the other apps. Its window takes no more height than the bar does, so everything else can still be touched. */
 class Bar(private val hands: Hands, answer: (Ask) -> Unit) {
     private val windows = hands.getSystemService(WindowManager::class.java)
     private val density get() = hands.resources.displayMetrics.density
@@ -36,11 +38,14 @@ class Bar(private val hands: Hands, answer: (Ask) -> Unit) {
     }
     /** What can be seen, inside the room. */
     private var seen = Rect(0, 0, 1, 1)
-    private var resting = true
+    @Volatile
+    var resting = true
+        private set
     private var waits = WAITS_AT
 
     init {
-        frame.addView(page)
+        // Held by this corner, what is shown stays where it is while the window around it changes.
+        frame.addView(page, FrameLayout.LayoutParams(1, 1, Gravity.BOTTOM or Gravity.RIGHT))
         page.back = { page.tell("close") }
         windows.addView(frame, how)
         place()
@@ -58,8 +63,15 @@ class Bar(private val hands: Hands, answer: (Ask) -> Unit) {
     }
 
     fun mode(mode: String, typing: Boolean) {
+        val moves = resting != (mode == "rest")
         resting = mode == "rest"
         if (!typing) typing(false)
+        if (moves) {
+            // It goes to another place, which looks calm only when nobody sees it on the way.
+            page.animate().cancel()
+            page.alpha = 0f
+            page.animate().alpha(1f).setStartDelay(APPEARS_AFTER_MS).setDuration(APPEARS_MS).start()
+        }
         place()
     }
 
@@ -75,8 +87,9 @@ class Bar(private val hands: Hands, answer: (Ask) -> Unit) {
         }
     }
 
-    /** While Dive touches the screen, the bar must not be what it touches. */
-    fun through(touch: () -> Unit) {
+    /** While Dive touches the screen, the bar must not be what it touches. Anywhere else it stays, so that the person can always reach it. */
+    fun through(where: Rect, touch: () -> Unit) {
+        if (!Rect.intersects(where, Rect(how.x, how.y, how.x + how.width, how.y + how.height))) return touch()
         val set = { on: Boolean ->
             frame.post {
                 how.flags = if (on) how.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE else how.flags and WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE.inv()
@@ -106,15 +119,14 @@ class Bar(private val hands: Hands, answer: (Ask) -> Unit) {
         val top = maxOf(floor - height, 0)
         val part = Rect(seen).apply { if (!intersect(0, 0, width, height)) set(0, height - 1, 1, height) }
         val size = page.layoutParams as FrameLayout.LayoutParams
-        if (size.width != width || size.height != height) page.layoutParams = FrameLayout.LayoutParams(width, height)
-        page.translationX = -part.left.toFloat()
-        page.translationY = -part.top.toFloat()
-        val next = Rect(edge.left + part.left, top + part.top, part.width(), part.height())
-        if (next == Rect(how.x, how.y, how.width, how.height)) return
+        if (size.width != width || size.height != height) page.layoutParams = FrameLayout.LayoutParams(width, height, size.gravity)
+        val left = if (resting) part.left else 0
+        val next = Rect(edge.left + left, top + part.top, edge.left + width, top + height)
+        if (next == Rect(how.x, how.y, how.x + how.width, how.y + how.height)) return
         how.x = next.left
         how.y = next.top
-        how.width = next.right
-        how.height = next.bottom
+        how.width = next.width()
+        how.height = next.height()
         windows.updateViewLayout(frame, how)
     }
 

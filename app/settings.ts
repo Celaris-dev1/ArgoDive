@@ -12,6 +12,7 @@ const PAGES = ['AI', 'Voice', 'Safety', 'Phone', 'General'] as const;
 const CARES: [Care, string, string][] = [
   ['risky', 'Anything risky', 'Sending, paying, deleting, installing'],
   ['all', 'Every step', ''],
+  ['none', 'Nothing', 'Dive also sends, pays and deletes without asking'],
   ['show', 'Only show me how', 'Dive points, and you do the clicking'],
 ];
 /** Where the newest app for Android can be had. */

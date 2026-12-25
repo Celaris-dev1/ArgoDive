@@ -24,6 +24,8 @@ export interface BarOptions {
   mic?: typeof startMic;
   /** Replaced on a phone, where a page cannot speak. */
   voice?: Voice;
+  /** What a press on the eyes does. On a phone it also puts Dive away, because there is no key for that. */
+  eyes?: () => void;
 }
 
 /** The label of the button that agrees: "Send the email to Ada" is agreed to with "Send". */
@@ -41,7 +43,7 @@ function hint(state: BarState): string {
   return 'What do you want done?';
 }
 
-export function mountBar(host: HTMLElement, { bridge, mic: openMic = startMic, voice = createVoice() }: BarOptions) {
+export function mountBar(host: HTMLElement, { bridge, mic: openMic = startMic, voice = createVoice(), eyes: faced = bridge.open }: BarOptions) {
   host.innerHTML = `
     <div class="bar" data-mode="rest" data-spot="bottom">
       <form class="head">
@@ -135,6 +137,7 @@ export function mountBar(host: HTMLElement, { bridge, mic: openMic = startMic, v
   function report(from: DOMRect, to: DOMRect) {
     clearTimeout(shrink);
     const area = ({ x, y, width, height }: DOMRect) => bridge.area({ x: x - 32, y: y - 32, w: width + 64, h: height + 64 });
+    if (!head.getAnimations().some((each) => each instanceof CSSTransition)) return area(to);
     const [left, top] = [Math.min(from.left, to.left), Math.min(from.top, to.top)];
     area(new DOMRect(left, top, Math.max(from.right, to.right) - left, Math.max(from.bottom, to.bottom) - top));
     const timer = (shrink = setTimeout(async () => {
@@ -254,7 +257,7 @@ export function mountBar(host: HTMLElement, { bridge, mic: openMic = startMic, v
   face.addEventListener('click', () => {
     const moved = grab?.moved;
     grab = null;
-    if (!moved) bridge.open();
+    if (!moved) faced();
   });
 
   const press = (selector: string, act: () => void) => $(selector).addEventListener('click', act);

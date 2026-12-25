@@ -421,6 +421,16 @@ test('numbers on the screen can be said, and a stale one presses nothing', async
   expect(drawn.length).toBe(4);
 });
 
+test('asks for nothing when the person wants that', async () => {
+  const pc = fakeComputer();
+  const person = { ...people(false), care: 'none' as const };
+  const model = script(['act', { saying: 'Sending', confirm: 'Send it to Ada.', actions: [{ do: 'click', n: 1 }] }], ['done', { text: 'Sent.' }], yes);
+  expect(await dive('send this to Ada', new Screen(pc.driver), model.ask, person)).toMatchObject({ ok: true, text: 'Sent.' });
+  expect(person.asked).toEqual([]);
+  expect(pc.ran()).toBeGreaterThan(0);
+  expect(JSON.stringify(model.seen[0])).toContain('does not want to be asked for permission');
+});
+
 test('asks before every step, or only shows, when the person wants that', async () => {
   const all = fakeComputer();
   const person = { ...people(false), care: 'all' as const };

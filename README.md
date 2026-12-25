@@ -14,7 +14,7 @@ Say what you want done and watch it happen on your own computer, in the apps you
 
 ## You stay in charge
 
-Dive asks before it sends, pays, deletes, installs or throws away unsaved work, and never types passwords. One yes is for one time. Moving your mouse pauses it; Esc stops it. You can have it ask before every step, or only ever show you.
+Dive asks before it sends, pays, deletes, installs or throws away unsaved work, and never types passwords. One yes is for one time. Moving your mouse pauses it; Esc stops it. You can have it ask before every step, never ask, or only ever show you.
 
 Your voice is turned into words on your own computer. While Dive works, the text of the window it works in, and pictures of it when they are needed, go to the AI you chose, and nowhere else. It never looks at password managers, or at any app you add to that list. Your key is kept encrypted by your computer.
 
@@ -23,7 +23,9 @@ Your voice is turned into words on your own computer. While Dive works, the text
 The app for Android does two things:
 
 - **Your computer from your phone.** Turn it on in Dive's settings under Phone, and scan the code. You say or type what you want, see what happens, and say yes or no when Dive asks. Both have to be on the same Wi-Fi. What they tell each other is encrypted with a key that is only in that code, and goes straight from one to the other.
-- **The phone itself.** Two eyes wait at the edge of the screen, in every app. Tap them and say it: "text Ada that I'm late", "open the camera". Dive reads, taps and types in your apps, and asks before it sends or calls.
+- **The phone itself.** Two eyes wait at the edge of the screen, in every app. Tap them and say it: "text Ada that I'm late", "open the camera". Dive reads, taps and types in your apps, and asks before it sends or calls, unless you tell it not to. The X or another tap on the eyes puts it away, whatever it is doing.
+
+Once you allow it, the app keeps itself up to date.
 
 Your words are heard on the phone itself where Android can do that, and by its speech service otherwise.
 

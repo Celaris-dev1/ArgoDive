@@ -170,6 +170,14 @@ export class Session {
     this.running?.abort(new Error('Stopped.'));
   }
 
+  /** Puts everything away at once, also what was going on. */
+  quit() {
+    const { running } = this;
+    this.running = this.answer = this.agree = null;
+    this.set(REST);
+    running?.abort(new Error('Stopped.'));
+  }
+
   close() {
     // During work, closing only puts the correction away.
     this.set(this.running ? { mic: false, input: false, words: '' } : REST);
@@ -219,6 +227,7 @@ export class Session {
             this.drawn = true;
           },
           event: (event) => {
+            if (this.running !== running) return;
             if (event.type === 'step') {
               this.drawn = false;
               if (event.saying) did.push(event.saying);
@@ -239,6 +248,8 @@ export class Session {
     }
     this.past = [...this.past, { asked: task, did: did.slice(-12).join('; '), answer: end.text, wrote: outcome?.wrote, numbers: outcome?.numbers }].slice(-REMEMBER);
     this.spokeAt = Date.now();
+    // Put away meanwhile, and perhaps something else has begun.
+    if (this.running !== running) return;
     this.running = this.answer = this.agree = null;
     if (signal.aborted) this.drawn = false;
     // With numbers on the screen, the next thing said is most likely one of them.

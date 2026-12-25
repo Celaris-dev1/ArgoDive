@@ -35,7 +35,9 @@ jobs:
            touch phone.ready) &
           bun install --frozen-lockfile
           bun app/build.ts
-          cd android && ./gradlew --console=plain assembleDebug
+          cd android
+          ./gradlew --console=plain assembleDebug -Prelease=9.9.9 && cp app/build/outputs/apk/debug/app-debug.apk ../newer.apk
+          ./gradlew --console=plain assembleDebug
           cd .. && for i in $(seq 300); do [ -f phone.ready ] && break; sleep 1; done
           tail -3 sdk.log
           grep -n -A12 'injectAudio\|^message AudioPacket\|^message AudioFormat' $ANDROID_HOME/emulator/lib/emulator_controller.proto > sound.log || true
@@ -45,7 +47,7 @@ jobs:
           sleep 10 && pgrep -f qemu-system > /dev/null || { cat emulator.log; exit 1; }
           timeout 240 $ANDROID_HOME/platform-tools/adb wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 1; done; input keyevent 82; settings put global window_animation_scale 1'
       - name: Use the app on it
-        run: PATH=$ANDROID_HOME/platform-tools:$PATH timeout 420 bun test/phone.ts
+        run: PATH=$ANDROID_HOME/platform-tools:$PATH timeout 540 bun test/phone.ts
       - uses: actions/upload-artifact@v4
         if: always()
         with:

@@ -24,8 +24,8 @@ export interface Mark {
   text: string;
 }
 
-/** What Dive does by itself: everything but risky steps, nothing without a yes, or only pointing. */
-export type Care = 'risky' | 'all' | 'show';
+/** What Dive does by itself: everything but risky steps, nothing without a yes, everything, or only pointing. */
+export type Care = 'risky' | 'all' | 'none' | 'show';
 
 export interface Hooks {
   care?: Care;
@@ -86,6 +86,8 @@ const THERE = 'That window is already the one in use.';
 const UNCHANGED = 'Nothing changed on the screen.';
 const STUCK = 'I got stuck, so I stopped.';
 
+/** The person chose not to be asked. What Dive does not know, it still has to find out. */
+const NEVER_ASK = '- The person does not want to be asked for permission. Do what was asked without checking whether you may. Call ask only when you need to know something that you cannot find out.';
 const WINDOWS = '- Open pages of Windows settings directly, such as ms-settings:colors. In a drop-down list, press the first letters of the choice and then enter.';
 const MAC = '- This is a Mac: shortcuts use cmd, not ctrl. Open pages of System Settings directly, such as x-apple.systempreferences:com.apple.Appearance-Settings.extension. In a dialog for opening or saving, press cmd+shift+g to type a whole path.';
 const PHONE = `- This is an Android phone, not a computer. One app shows at a time: use open with its name to go to another, and never window. What the other rules say about a mouse, menus, files and folders does not apply.
@@ -290,7 +292,7 @@ async function pictureFor(wanted: boolean, look: Look, screen: Screen, signal?: 
 const toolbox = (mark: boolean, care?: Care) => [...(care === 'show' ? [] : [ACT]), ...(mark ? [MARK] : []), ASK, DONE, GIVE_UP];
 
 const opening = (task: string, past: readonly Turn[], about = '', care?: Care): Message[] => [
-  { role: 'system', content: [SYSTEM, ...(care === 'show' ? [ONLY_SHOW] : []), ...(about ? [`- ${about}`] : [])].join('\n') },
+  { role: 'system', content: [SYSTEM, ...(care === 'show' ? [ONLY_SHOW] : []), ...(care === 'none' ? [NEVER_ASK] : []), ...(about ? [`- ${about}`] : [])].join('\n') },
   ...past.flatMap(({ asked, did, answer }): Message[] => [
     { role: 'user', content: asked },
     { role: 'assistant', content: [did && `(Done: ${did})`, answer].filter(Boolean).join('\n') || 'Done.' },
@@ -387,7 +389,7 @@ async function work(
     const anywhere = opens || actions.every((action) => action.do === 'folder');
     if (step.habit && (replaces(actions, look.tree, (n) => screen.label(n)) || unsaves(actions, look.tree, (n) => screen.label(n)))) break;
     if (unsafe || (!anywhere && (isTerminal(app) || !look.window)) || isTerminal(step.gone ?? '')) break;
-    if (verdict.kind === 'ask' || care === 'all') {
+    if (care !== 'none' && (verdict.kind === 'ask' || care === 'all')) {
       const yes = verdict.kind === 'ask' ? await hooks.confirm(verdict.about, verdict.action) : await hooks.confirm(step.saying, actions[0]);
       if (!yes) return { ok: true, text: 'I left it.', steps: 0 };
     }
@@ -576,8 +578,8 @@ async function work(
       reply('Not run: the person agreed to this once, and it was done. Doing it again could send or pay twice. If the screen does not say it failed, call done, say what you pressed, and that the screen shows no answer.');
       continue;
     }
-    if (promised || lost || replaced || unsaved || care === 'all' || verdict.kind === 'ask') {
-      const about = [promised, lost ? 'Replace the text that is already there' : '', replaced ? 'Replace the file that is already there' : '', unsaved ? 'Lose what was not saved' : '', risky && done > 0 ? `${risky} again` : risky].filter(Boolean).join('. ') || saying || 'Do the next step';
+    if (care !== 'none' && (promised || lost || replaced || unsaved || care === 'all' || verdict.kind === 'ask')) {
+      const about = [promised.replace(/[\s.?!]+$/, ''), lost ? 'Replace the text that is already there' : '', replaced ? 'Replace the file that is already there' : '', unsaved ? 'Lose what was not saved' : '', risky && done > 0 ? `${risky} again` : risky].filter(Boolean).join('. ') || saying || 'Do the next step';
       if (!(await hooks.confirm(about, verdict.kind === 'ask' ? verdict.action : plan.at(-1)))) {
         log.push(`The person refused: ${about}`);
         reply('The person said no. Do not try it another way. Finish the rest, or call give_up.');

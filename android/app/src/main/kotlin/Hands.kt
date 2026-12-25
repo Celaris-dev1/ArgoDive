@@ -26,7 +26,10 @@ class Hands : AccessibilityService() {
         now = this
         bar?.close()
         bar = Bar(this, ::answer)
+        if (Shared.of(this).update.waited()) startActivity(Intent(this, Home::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
+
+    val resting get() = bar?.resting != false
 
     private fun answer(ask: Ask) {
         val bar = bar ?: return ask.failed(IllegalStateException("Dive is off."))

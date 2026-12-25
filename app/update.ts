@@ -1,18 +1,18 @@
 /** Keeps the installed app up to date from its public releases on GitHub. Each file is checked against the hash its release lists. */
 import { app, net, powerMonitor, shell } from 'electron';
 import updater from 'electron-updater';
+import { NEWEST, RELEASES, newer } from '../src/release.ts';
+import type { Release } from '../src/release.ts';
 
 const LOOK_EVERY_MS = 6 * 3_600_000;
 const TRY_EVERY_MS = 60_000;
 /** Dive restarts by itself only when nobody has touched the computer for this long. */
 const AWAY_S = 15 * 60;
-const RELEASES = 'Celaris-dev1/ArgoDive/releases';
 
 /** A Mac only lets a signed app replace itself, so there Dive says that a new version is out and opens its page. */
 async function newerForMac(): Promise<boolean> {
-  const response = await net.fetch(`https://api.github.com/repos/${RELEASES}?per_page=1`);
-  const [latest] = (await response.json()) as { tag_name?: string }[];
-  return latest?.tag_name !== undefined && latest.tag_name.localeCompare(`v${app.getVersion()}`, 'en', { numeric: true }) > 0;
+  const response = await net.fetch(NEWEST);
+  return newer((await response.json()) as Release[], app.getVersion()) !== undefined;
 }
 
 /** `ready` is told when a newer version has arrived; `busy` holds the restart back. Returns what brings the new version now. */

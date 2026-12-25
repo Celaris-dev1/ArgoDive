@@ -1,5 +1,7 @@
 node_modules/
 dist/
+*.apk
+*.keystore
 .env*
 *.log
 whole-screen.png

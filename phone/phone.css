@@ -267,3 +267,52 @@ body > .bar[data-mode='failed'] .visor {
 body > .bar[data-mode='failed'] .body {
   flex-basis: 200px;
 }
+
+/* It can be put away from every state, with a finger. */
+body > .bar:not([data-mode='rest']) .close,
+.over .bar.listening .close {
+  display: grid;
+}
+body > .bar .stop {
+  display: none !important;
+}
+body > .bar[data-mode='confirm'] .tools {
+  display: flex;
+  position: absolute;
+  top: 6px;
+  right: 6px;
+}
+body > .bar[data-mode='confirm'] .tools > :not(.close) {
+  display: none;
+}
+body > .bar[data-mode='confirm'] .text {
+  padding-right: 44px;
+}
+/* The window moves to the edge, and the eyes come up there. */
+body > .bar[data-mode='rest'] .head {
+  transition: none;
+}
+
+.new:not([hidden]) {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  min-height: 48px;
+  margin-bottom: 12px;
+  padding: 8px 8px 8px 20px;
+  border-radius: 32px;
+  background: var(--mist);
+  font-weight: 500;
+}
+.new .soft {
+  background: var(--white);
+}
+.phone .bold {
+  padding: 12px 0;
+  color: var(--ink-2);
+}
+.phone .row select {
+  width: auto;
+  max-width: 60%;
+}

@@ -4,13 +4,15 @@ import { mountAi } from '../app/ai.ts';
 import { mountBar } from '../app/bar.ts';
 import { createEyes } from '../app/eyes.ts';
 import { REST, SETTINGS } from '../app/state.ts';
-import type { BarBridge, BarState } from '../app/state.ts';
+import type { BarBridge, BarState, Care } from '../app/state.ts';
 import { fromCode } from '../src/link.ts';
 import { keeper } from './kept.ts';
 import { native, on, tell } from './native.ts';
 import { carry, connect, together } from './remote.ts';
 import type { Computer, Here } from './remote.ts';
 import { ears, mouth } from './speech.ts';
+import { lookForNewer, update } from './update.ts';
+import type { Newer } from './update.ts';
 
 const RECENT = 20;
 /** Between looks through the camera. */
@@ -23,6 +25,7 @@ export async function mountHome(host: HTMLElement) {
   host.innerHTML = `
     <main class="page home" data-side="computer" data-link="none">
       <nav role="tablist"><button role="tab" type="button" data-to="computer">Computer</button><button role="tab" type="button" data-to="phone">This phone</button></nav>
+      <div class="new" hidden><span role="status"></span><button class="soft" type="button">Update</button></div>
       <section class="computer">
         <div class="meet"><div class="face"></div><h1>Use your computer from here</h1><p>On the computer, open Dive's settings, then Phone.</p><button class="strong scan" type="button">Scan the code</button><p class="wrong" role="alert"></p></div>
         <div class="camera" hidden><video playsinline muted></video><button class="soft unscan" type="button">Cancel</button></div>
@@ -33,7 +36,7 @@ export async function mountHome(host: HTMLElement) {
         <div class="choose"></div>
         ${toggle('p-use', 'Let Dive use this phone')}
         <p class="greyed" hidden>Is it greyed out? Open the app's page, tap ⋮ and allow restricted settings. <button class="link page-of" type="button">Open it</button></p>
-        <div class="more">${toggle('p-all', 'Ask me before every step')}${toggle('p-speak', 'Read answers out loud')}</div>
+        <div class="more"><div class="row"><label for="p-care">Ask me before</label><select id="p-care"><option value="risky">Anything risky</option><option value="all">Every step</option><option value="none">Nothing</option></select></div><p class="bold" hidden>Dive also sends, pays and deletes without asking.</p>${toggle('p-speak', 'Read answers out loud')}</div>
         <p class="ready">Tap the eyes at the edge of the screen, in any app, and say what you want.</p>
       </section>
     </main>
@@ -127,7 +130,7 @@ export async function mountHome(host: HTMLElement) {
     sound() {},
     area() {},
   };
-  mountBar($('.over'), { bridge, mic: hearing.open, voice: mouth() });
+  mountBar($('.over'), { bridge, mic: hearing.open, voice: mouth(), eyes: () => (here.mic ? bridge.close() : bridge.open()) });
   tune();
   set({});
   $('.view').addEventListener('click', () => computer?.send({ type: 'look' }));
@@ -199,16 +202,55 @@ export async function mountHome(host: HTMLElement) {
     void native('allow', { what: 'mic' }).then(() => tell('allow', { what: 'use' }));
   });
   $('.page-of').addEventListener('click', () => tell('allow', { what: 'app' }));
-  const [all, speak] = [$<HTMLInputElement>('#p-all'), $<HTMLInputElement>('#p-speak')];
-  all.checked = kept.care === 'all';
+  const [care, speak] = [$<HTMLSelectElement>('#p-care'), $<HTMLInputElement>('#p-speak')];
+  const warn = () => ($('.bold').hidden = care.value !== 'none');
+  care.value = kept.care;
+  warn();
   speak.checked = kept.speak;
-  all.addEventListener('change', () => void save({ care: all.checked ? 'all' : 'risky' }));
+  care.addEventListener('change', () => {
+    warn();
+    void save({ care: care.value as Care });
+  });
   speak.addEventListener('change', () => {
     void save({ speak: speak.checked });
     tune();
   });
+  // A new version. Once the person has let Dive install one, the next ones come by themselves.
+  let found: Newer | undefined;
+  let updating = false;
+  const news = (words: string, busy = false) => {
+    $('.new').hidden = false;
+    $('.new span').textContent = words;
+    $('.new button').hidden = busy;
+  };
+  const bring = async () => {
+    if (!found) return;
+    news(`Getting version ${found.version}`, true);
+    updating = true;
+    await update(found, true).catch((error: Error) => {
+      updating = false;
+      const blocked = error.message === 'blocked';
+      news(blocked ? 'Allow Dive to install its updates' : "The update didn't arrive");
+      if (blocked) tell('allow', { what: 'install' });
+    });
+  };
+  $('.new button').addEventListener('click', () => void bring());
+  on('unchanged', () => {
+    updating = false;
+    news('The update was not installed');
+  });
+  const lookForNews = async () => {
+    if (updating) return;
+    found = await lookForNewer().catch(() => undefined);
+    if (found) news(`Version ${found.version} is out`);
+  };
+
   on('back', () => (watching ? unscan() : tell('leave')));
-  on('shown', () => void look());
+  on('shown', () => {
+    void look();
+    void lookForNews();
+  });
+  void lookForNews();
   await look();
   go(kept.computer || !use.checked ? 'computer' : 'phone');
   if (kept.computer) follow(kept.computer);

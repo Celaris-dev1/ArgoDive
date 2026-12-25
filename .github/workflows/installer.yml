@@ -96,8 +96,38 @@ jobs:
         with:
           name: installer-mac
           path: dist/Argo-Dive.dmg
+  android:
+    if: github.event_name == 'push' && github.ref_name == github.event.repository.default_branch
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      KEY: ${{ secrets.ANDROID_KEY }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.4
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: 21
+      # Without its own key a phone would refuse the new version, so then there is none.
+      - run: |
+          [ -n "$KEY" ] || { echo "::warning::There is no ANDROID_KEY, so this release has no app for Android."; exit 0; }
+          export DIVE_ANDROID_KEY="$RUNNER_TEMP/dive.p12"
+          echo "$KEY" | base64 -d > "$DIVE_ANDROID_KEY"
+          bun install --frozen-lockfile
+          bun app/build.ts
+          (cd android && ./gradlew --console=plain assembleRelease)
+          mkdir -p dist && cp android/app/build/outputs/apk/release/app-release.apk dist/Argo-Dive.apk
+          rm "$DIVE_ANDROID_KEY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: installer-android
+          path: dist/Argo-Dive.apk
+          if-no-files-found: ignore
   release:
-    needs: [windows, mac]
+    needs: [windows, mac, android]
     if: github.event_name == 'push' && github.ref_name == github.event.repository.default_branch
     runs-on: ubuntu-latest
     permissions:
@@ -113,11 +143,11 @@ jobs:
         with:
           pattern: installer*
           merge-multiple: true
-      - run: sha256sum Argo-Dive-Setup.exe Argo-Dive.dmg > SHA256SUMS
+      - run: sha256sum Argo-Dive-Setup.exe Argo-Dive.dmg $(ls Argo-Dive.apk 2>/dev/null) > SHA256SUMS
       # Anyone can check that these files were built here, from this code: `gh attestation verify <file> --repo <this one>`.
       - uses: actions/attest-build-provenance@v3
         with:
           subject-checksums: SHA256SUMS
       - run: |
           tag="v$(jq -r .version package.json)"
-          gh release view "$tag" >/dev/null 2>&1 || gh release create "$tag" Argo-Dive-Setup.exe Argo-Dive-Setup.exe.blockmap latest.yml Argo-Dive.dmg SHA256SUMS --target "$GITHUB_SHA" --prerelease --title "Argo Dive $tag" --notes "For Windows 10 or 11, and Macs with an Apple chip. Use your own AI key, a model on your computer, or an invite code."
+          gh release view "$tag" >/dev/null 2>&1 || gh release create "$tag" Argo-Dive-Setup.exe Argo-Dive-Setup.exe.blockmap latest.yml Argo-Dive.dmg $(ls Argo-Dive.apk 2>/dev/null) SHA256SUMS --target "$GITHUB_SHA" --prerelease --title "Argo Dive $tag" --notes "For Windows 10 or 11, Macs with an Apple chip, and Android 11 or newer. Use your own AI key, a model on your computer, or an invite code."

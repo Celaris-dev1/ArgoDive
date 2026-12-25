@@ -58,6 +58,10 @@ class Home : Activity() {
                     startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
                     ask.done()
                 }
+                "install" -> {
+                    startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.fromParts("package", packageName, null)))
+                    ask.done()
+                }
                 else -> {
                     startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.fromParts("package", packageName, null)))
                     ask.done()
@@ -79,6 +83,16 @@ class Home : Activity() {
         waiting.remove(key)?.done(answers.firstOrNull() == PackageManager.PERMISSION_GRANTED)
     }
 
+    override fun onStart() {
+        super.onStart()
+        shown = true
+    }
+
+    override fun onStop() {
+        shown = false
+        super.onStop()
+    }
+
     override fun onResume() {
         super.onResume()
         page.tell("shown")
@@ -91,5 +105,9 @@ class Home : Activity() {
 
     companion object {
         const val MIC = "mic"
+        /** Whether the person is looking at it. */
+        @Volatile
+        var shown = false
+            private set
     }
 }

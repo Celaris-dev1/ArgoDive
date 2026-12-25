@@ -17,6 +17,8 @@ const AI = 8765;
 const LINK = 41_000;
 const PAGES = 9334;
 const ANSWER_MS = 15_000;
+/** The same app with a higher version. */
+const NEWER = process.argv[3] ?? 'newer.apk';
 mkdirSync('shots', { recursive: true });
 
 async function adb(...args: string[]): Promise<string> {
@@ -119,9 +121,11 @@ const ai = Bun.serve({
   port: AI,
   hostname: '127.0.0.1',
   async fetch(request) {
+    if (request.url.endsWith('/newer.apk')) return new Response(Bun.file(NEWER));
     if (request.url.endsWith('/models')) return Response.json({ data: [{ id: 'played' }] });
     const body = (await request.json()) as Asked;
     asked.push(body);
+    if (/take your time/.test(JSON.stringify(body.messages.at(-1)))) await sleep(8_000);
     const [name, args] = think(body);
     return Response.json({ choices: [{ message: { content: null, tool_calls: [{ id: 'one', type: 'function', function: { name, arguments: JSON.stringify(args) } }] } }] });
   },
@@ -205,8 +209,68 @@ async function useThePhone() {
   check('a no is a no', (await front()) === before, await front());
 
   await bar.click('.close');
+  await home.ask('save', { text: JSON.stringify({ ...settings, care: 'none' }) });
+  await sleep(500);
+  const sent = await want(bar, 'text Ada hello', ['confirm', 'done', 'failed']);
+  check('asks nothing when the person wants that', sent.mode === 'done' && /Sent to Ada/.test(sent.text), sent);
+  await bar.click('.close');
   await sleep(800);
+  await putAway(bar);
   await sayIt(bar);
+}
+
+/** One touch has to be enough, whatever Dive is doing. */
+async function putAway(bar: Page) {
+  const tap = async (at: string) => {
+    const { right, bottom } = await room();
+    const { x, y } = (await bar.run(`(() => { const { left, top, width, height } = document.querySelector('${at}').getBoundingClientRect(); return { x: (innerWidth - left - width / 2) * devicePixelRatio, y: (innerHeight - top - height / 2) * devicePixelRatio }; })()`)) as { x: number; y: number };
+    await shell(`input tap ${Math.round(right - x)} ${Math.round(bottom - y)}`);
+  };
+  const becomes = (rest: boolean) => until(rest ? 'it is away' : 'it is there', async () => ((await bar.mode()) === 'rest') === rest, 1_500).then(() => true, () => false);
+  for (const at of ['.face', '.close']) {
+    let good = 0;
+    for (let i = 0; i < 5; i++) {
+      await tap('.face');
+      if (!(await becomes(false))) continue;
+      await sleep(i * 120);
+      if (at === '.close' && i === 4) await shoot('open');
+      await tap(at);
+      if (await becomes(true)) good++;
+      else await bar.click('.close');
+      await sleep(400);
+    }
+    check(`one touch on ${at} puts it away`, good === 5, `${good} of 5`);
+  }
+  await bar.run(`window.fromAndroid({ event: 'ask', value: 'take your time' })`);
+  await until('it works', async () => (await bar.mode()) === 'working');
+  await sleep(600);
+  await shoot('works');
+  await tap('.close');
+  check('one touch ends the work', await becomes(true), await bar.mode());
+  await sleep(9_000);
+  check('and it stays away', (await bar.mode()) === 'rest', await bar.mode());
+}
+
+/** Brings a higher version onto the phone the way the app itself does. */
+async function updateItself() {
+  const version = async () => /versionName=(\S+)/.exec(await shell(`dumpsys package ${APP}`))?.[1];
+  const old = await version();
+  await shell('input keyevent HOME');
+  await sleep(1_500);
+  const bar = await page('bar');
+  const url = `http://127.0.0.1:${AI}/newer.apk`;
+  const refused = await bar.ask('update', { url, asked: false }).then(() => '', (error: Error) => error.message);
+  check('it installs nothing before the person lets it', refused === 'blocked' && (await version()) === old, refused);
+  await shell(`appops set ${APP} REQUEST_INSTALL_PACKAGES allow`);
+  await sleep(1_000);
+  const from = performance.now();
+  await (await page('bar')).run(`android.call(5e8, 'update', ${JSON.stringify(JSON.stringify({ url, asked: false }))})`);
+  await until('the new version is there', async () => (await version()) !== old, 40_000);
+  console.log(`TIME update: ${Math.round(performance.now() - from)} ms, from ${old} to ${await version()}`);
+  const after = await until('the eyes are back', async () => (await page('bar')).mode(), 30_000);
+  check('it updates itself and is back without anyone touching the phone', after === 'rest', after);
+  await sleep(1_000);
+  await shoot('updated');
 }
 
 /** Where the bar's window is. */
@@ -348,7 +412,7 @@ await adb('install', '-r', '-g', process.argv[2] ?? 'android/app/build/outputs/a
 await shell('settings put global hide_error_dialogs 1');
 await adb('reverse', `tcp:${AI}`, `tcp:${AI}`);
 await startApp();
-for (const [name, part] of [['phone', useThePhone], ['computer', useTheComputer]] as const) {
+for (const [name, part] of [['phone', useThePhone], ['computer', useTheComputer], ['update', updateItself]] as const) {
   try {
     await part();
   } catch (error) {

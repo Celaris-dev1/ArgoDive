@@ -35,6 +35,7 @@ class Shared private constructor(private val context: Context) {
     private val wires = ConcurrentHashMap<Pair<Page, Int>, Wire>()
     private val ears = ConcurrentHashMap<Page, Ears>()
     private val mouth by lazy { Mouth(context) }
+    val update by lazy { Update(context) }
 
     /** False when this is for the page's own surroundings to answer. */
     fun answer(ask: Ask, page: Page): Boolean {
@@ -66,6 +67,8 @@ class Shared private constructor(private val context: Context) {
                 save(with.getString("text"))
                 for (other in pages) if (other !== page) other.tell("changed")
             }
+            "version" -> ask.done(BuildConfig.VERSION_NAME)
+            "update" -> work(ask) { update.install(with.getString("url"), with.getBoolean("asked")) { Hands.now?.resting != false && !Home.shown } }
             "listen" -> ask.done(hearing(page).start())
             "unlisten" -> ask.done(ears[page]?.stop())
             "say" -> ask.done(mouth.say(with.getString("text")) { page.tell("said") })

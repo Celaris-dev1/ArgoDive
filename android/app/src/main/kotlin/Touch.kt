@@ -5,6 +5,7 @@ import android.accessibilityservice.AccessibilityService.GestureResultCallback
 import android.accessibilityservice.GestureDescription
 import android.graphics.Path
 import android.graphics.Rect
+import android.graphics.RectF
 import android.os.Bundle
 import android.view.ViewConfiguration
 import android.view.accessibility.AccessibilityNodeInfo
@@ -43,7 +44,7 @@ class Touch(private val hands: Hands, private val sight: Sight, private val bar:
         gesture(List(times) { GestureDescription.StrokeDescription(spot, it * (ms + BETWEEN_TAPS_MS), ms) })
     }
 
-    private fun gesture(strokes: List<GestureDescription.StrokeDescription>) = bar.through {
+    private fun gesture(strokes: List<GestureDescription.StrokeDescription>) = bar.through(room(strokes)) {
         val done = CompletableFuture<Boolean>()
         val sent = hands.dispatchGesture(
             GestureDescription.Builder().apply { strokes.forEach(::addStroke) }.build(),
@@ -59,6 +60,13 @@ class Touch(private val hands: Hands, private val sight: Sight, private val bar:
             null,
         )
         if (!sent || !done.get(5, TimeUnit.SECONDS)) throw Gone("Something else touched the screen meanwhile.")
+    }
+
+    /** What the fingers touch on their way. */
+    private fun room(strokes: List<GestureDescription.StrokeDescription>): Rect {
+        val all = RectF()
+        for (stroke in strokes) RectF().also { stroke.path.computeBounds(it, true) }.let { if (all.isEmpty) all.set(it) else all.union(it) }
+        return Rect().also(all::roundOut).apply { inset(-1, -1) }
     }
 
     private fun write(node: AccessibilityNodeInfo, text: String, add: Boolean) {

@@ -37,7 +37,7 @@ const FEEDBACK = `${PAGE}#feedback`;
 const BAR = { width: 580, height: 420 };
 /** The work goes on once the mouse has been still this long. */
 const STILL_MS = 1_400;
-const CARES: Care[] = ['risky', 'all', 'show'];
+const CARES: Care[] = ['risky', 'all', 'none', 'show'];
 /** A screen looked at longer ago than this may have changed. */
 const STALE_MS = 4_000;
 /** How long the robot takes to slide off the edge. */

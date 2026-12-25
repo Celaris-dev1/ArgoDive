@@ -6,7 +6,7 @@ plugins {
 }
 
 /** The phone and the computer are one release. */
-val release = (JsonSlurper().parse(rootDir.resolve("../package.json")) as Map<*, *>)["version"] as String
+val release = findProperty("release") as String? ?: (JsonSlurper().parse(rootDir.resolve("../package.json")) as Map<*, *>)["version"] as String
 
 android {
     namespace = "top.argoai.dive"
@@ -17,6 +17,16 @@ android {
         targetSdk = 35
         versionName = release
         versionCode = release.split(".").map(String::toInt).let { (a, b, c) -> a * 10_000 + b * 100 + c }
+    }
+    // Android takes a new version only from who made the last one, which this key proves. It is only there where releases are made.
+    System.getenv("DIVE_ANDROID_KEY")?.let { path ->
+        val own = signingConfigs.create("own") {
+            storeFile = File(path)
+            storePassword = "android"
+            keyAlias = "dive"
+            keyPassword = "android"
+        }
+        buildTypes.getByName("release").signingConfig = own
     }
     buildFeatures.buildConfig = true
     compileOptions {
