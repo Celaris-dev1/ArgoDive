@@ -11,8 +11,10 @@ export interface Kept {
   key: string;
   /** The code of the computer it belongs to. */
   computer: string;
+  /** What that computer calls itself. */
+  name: string;
 }
-const FIRST: Kept = { ai: { from: 'none' }, care: 'risky', speak: false, invite: '', key: '', computer: '' };
+const FIRST: Kept = { ai: { from: 'none' }, care: 'risky', speak: false, invite: '', key: '', computer: '', name: 'Your computer' };
 
 export async function keeper(changed: () => void = () => {}) {
   const kept = { ...FIRST };

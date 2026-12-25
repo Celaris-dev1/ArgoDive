@@ -12,6 +12,7 @@ const GREET_MS = 5_000;
 /** Before a phone has shown the key, this is all it may send, and only a few may try at once. */
 const GREETING = 64;
 const MOST_STRANGERS = 8;
+const MOST_PLACES = 3;
 /** Networks that only exist inside the computer. */
 const INSIDE = /docker|veth|vethernet|virtual|vmware|vbox|wsl|bridge|utun|tailscale|zerotier/i;
 
@@ -91,7 +92,7 @@ export async function letPhonesIn(
   const now = typeof at === 'object' && at ? at.port : port;
   return {
     port: now,
-    code: () => toCode({ name, at: places(now), secret }),
+    code: () => toCode({ at: places(now).slice(0, MOST_PLACES), secret }),
     send: (message) => inside.forEach((each) => each.send(message)),
     get connected() {
       return inside.size;

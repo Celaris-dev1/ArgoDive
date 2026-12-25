@@ -26,7 +26,7 @@ test('a phone with the code is greeted, follows along and gives orders; one with
   let changes = 0;
   const here = await letPhonesIn({ secret: key, port: 0, name: 'Study' }, { change: () => (changes += 1), message: (message) => got.push(message) });
   open = here;
-  expect(fromCode(here.code())).toMatchObject({ name: 'Study', secret: key });
+  expect(fromCode(here.code())).toMatchObject({ secret: key });
   const [mine, strange] = [phone(here.port, key), phone(here.port, secret())];
   await until(() => here.connected === 1 && mine.heard.length === 2 && strange.heard.length === 1);
   here.send({ type: 'state', state: { ...REST, mode: 'working', text: 'Looking' } });

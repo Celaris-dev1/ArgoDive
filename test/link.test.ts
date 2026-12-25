@@ -1,4 +1,6 @@
 import { expect, test } from 'bun:test';
+import jsqr from 'jsqr';
+import qrcode from 'qrcode-generator';
 import { cutter, framed, fromCode, line, toCode } from '../src/link.ts';
 import type { Line, Pipe } from '../src/link.ts';
 
@@ -78,7 +80,27 @@ test('messages come out of a stream whole, however it was cut, and never too lon
 });
 
 test('what is in the picture comes back as it was, and nothing else is taken for it', () => {
-  const invitation = { name: "Zoë's computer", at: ['192.168.1.7:41000', 'zoe.local:41000'], secret: secret() };
+  const invitation = { at: ['192.168.1.7:41000', 'zoe.local:41000'], secret: secret() };
   expect(fromCode(toCode(invitation))).toEqual(invitation);
-  for (const wrong of ['', 'https://example.com', 'argodive:1.', `argodive:1.${btoa('[]')}`, toCode({ ...invitation, at: ['http://evil/'] }), toCode({ ...invitation, secret: new Uint8Array(5) })]) expect(fromCode(wrong)).toBeUndefined();
+  for (const wrong of ['', 'https://example.com', 'argodive:1.', `argodive:1.${btoa('too short')}`, toCode({ ...invitation, at: ['http://evil/'] })]) expect(fromCode(wrong)).toBeUndefined();
+});
+
+test('the code can be read from a grey, grainy picture it fills less than half of', () => {
+  const code = toCode({ at: ['192.168.178.123:41000', '10.20.30.140:41000', 'somebodys-long-computer-name.local:41000'], secret: secret() });
+  const drawn = qrcode(0, 'L');
+  drawn.addData(code);
+  drawn.make();
+  const [width, height, side, count] = [480, 640, 290, drawn.getModuleCount()];
+  const [left, top] = [103.4, 170.7];
+  const picture = new Uint8ClampedArray(width * height * 4);
+  let grain = 7;
+  for (let y = 0; y < height; y++)
+    for (let x = 0; x < width; x++) {
+      const [row, column] = [Math.floor(((y - top) / side) * count), Math.floor(((x - left) / side) * count)];
+      const dark = row >= 0 && column >= 0 && row < count && column < count && drawn.isDark(row, column);
+      grain = (grain * 48271) % 2147483647;
+      picture.fill((dark ? 60 : 190) + (grain % 40) - 20 + x / 16, (y * width + x) * 4, (y * width + x) * 4 + 3);
+      picture[(y * width + x) * 4 + 3] = 255;
+    }
+  expect(jsqr(picture, width, height, { inversionAttempts: 'dontInvert' })?.data).toBe(code);
 });

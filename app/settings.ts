@@ -185,7 +185,7 @@ export async function mountSettings(host: HTMLElement, bridge: SettingsBridge, m
 
 /** A code for a camera, as one drawing that stays sharp at any size. */
 function square(text: string): string {
-  const code = qrcode(0, 'M');
+  const code = qrcode(0, 'L');
   code.addData(text);
   code.make();
   const size = code.getModuleCount();

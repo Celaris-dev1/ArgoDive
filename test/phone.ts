@@ -7,6 +7,7 @@ import { letPhonesIn } from '../app/phones.ts';
 import type { Phones } from '../app/phones.ts';
 import { Session } from '../app/session.ts';
 import { REST } from '../app/state.ts';
+import { toCode } from '../src/link.ts';
 import type { ToComputer } from '../src/link.ts';
 import { sleep, until } from './bar.ts';
 
@@ -214,7 +215,7 @@ async function useTheComputer() {
   });
   phones = open;
   // A virtual phone knows the machine it runs on by this number.
-  const code = `argodive:1.${Buffer.from(JSON.stringify(['Study', [`10.0.2.2:${open.port}`], Buffer.from(secret).toString('base64')])).toString('base64')}`;
+  const code = toCode({ at: [`10.0.2.2:${open.port}`], secret });
   await shell(`am start -n ${APP}/.Home`);
   let home = await page('home');
   await home.ask('save', { text: JSON.stringify({ computer: code }) });

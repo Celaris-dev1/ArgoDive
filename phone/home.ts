@@ -60,6 +60,7 @@ export async function mountHome(host: HTMLElement) {
   let here: Here = { mic: false, words: '', aside: false, recent: [] };
   let show: (state: BarState) => void = () => {};
   let over: () => void = () => {};
+  let tune = () => {};
   const set = (change: Partial<Here>) => {
     here = { ...here, ...change };
     show(together(there, here));
@@ -71,7 +72,7 @@ export async function mountHome(host: HTMLElement) {
     computer?.close();
     there = REST;
     $<HTMLImageElement>('.view img').hidden = true;
-    $('.name').textContent = invitation.name;
+    $('.name').textContent = kept.name;
     link('far');
     computer = connect(invitation, {
       near(on) {
@@ -80,7 +81,10 @@ export async function mountHome(host: HTMLElement) {
         else set({ mic: false, words: '' });
       },
       message(message) {
-        if (message.type === 'hello') $('.name').textContent = message.name;
+        if (message.type === 'hello') {
+          $('.name').textContent = message.name;
+          if (message.name !== kept.name) void save({ name: message.name });
+        }
         if (message.type === 'picture') {
           const view = $<HTMLImageElement>('.view img');
           view.src = `data:${message.mimeType};base64,${message.data}`;
@@ -99,7 +103,7 @@ export async function mountHome(host: HTMLElement) {
   const hearing = ears({ words: (words) => here.mic && set({ words }), over: () => over(), deaf: (deaf) => set({ mic: false, words: '', deaf }) });
   const bridge: BarBridge = {
     onState: (listener) => (show = listener),
-    onSettings: (listener) => listener({ ...SETTINGS, speak: kept.speak }),
+    onSettings: (listener) => (tune = () => listener({ ...SETTINGS, speak: kept.speak })),
     onOver: (listener) => (over = listener),
     onLook() {},
     onSpot() {},
@@ -124,6 +128,7 @@ export async function mountHome(host: HTMLElement) {
     area() {},
   };
   mountBar($('.over'), { bridge, mic: hearing.open, voice: mouth() });
+  tune();
   set({});
   $('.view').addEventListener('click', () => computer?.send({ type: 'look' }));
   $('.leave').addEventListener('click', () => {
@@ -197,7 +202,10 @@ export async function mountHome(host: HTMLElement) {
   all.checked = kept.care === 'all';
   speak.checked = kept.speak;
   all.addEventListener('change', () => void save({ care: all.checked ? 'all' : 'risky' }));
-  speak.addEventListener('change', () => void save({ speak: speak.checked }));
+  speak.addEventListener('change', () => {
+    void save({ speak: speak.checked });
+    tune();
+  });
   on('back', () => (watching ? unscan() : tell('leave')));
   on('shown', () => void look());
   await look();

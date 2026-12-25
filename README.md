@@ -18,6 +18,15 @@ Dive asks before it sends, pays, deletes, installs or throws away unsaved work, 
 
 Your voice is turned into words on your own computer. While Dive works, the text of the window it works in, and pictures of it when they are needed, go to the AI you chose, and nowhere else. It never looks at password managers, or at any app you add to that list. Your key is kept encrypted by your computer.
 
+## On your phone
+
+The app for Android does two things:
+
+- **Your computer from your phone.** Turn it on in Dive's settings under Phone, and scan the code. You say or type what you want, see what happens, and say yes or no when Dive asks. Both have to be on the same Wi-Fi. What they tell each other is encrypted with a key that is only in that code, and goes straight from one to the other.
+- **The phone itself.** Two eyes wait at the edge of the screen, in every app. Tap them and say it: "text Ada that I'm late", "open the camera". Dive reads, taps and types in your apps, and asks before it sends or calls.
+
+Your words are heard on the phone itself where Android can do that, and by its speech service otherwise.
+
 ## On a Mac
 
 Needs an Apple chip. The app is not signed with an Apple account yet, so the first time, open it from **System Settings → Privacy & Security → Open Anyway**. Dive then shows you the two permissions it needs.
@@ -48,8 +57,9 @@ bun run typecheck && bun test
 bun test/smoke.ts   # opens a real text editor and uses it; no model needed
 bun run app         # the app itself
 bun run installer   # packages the app into dist/
+cd android && ./gradlew assembleDebug   # the app for Android, after bun run build
 ```
 
-Every push also installs and uses the app on a real Windows and a real Mac. Releases come with checksums and proof of where they were built: `gh attestation verify <file> --repo Celaris-dev1/ArgoDive`.
+Every push also installs and uses the app on a real Windows, a real Mac and a virtual Android phone. Releases come with checksums and proof of where they were built: `gh attestation verify <file> --repo Celaris-dev1/ArgoDive`.
 
 [Apache 2.0](LICENSE). Built with the work of others: see [CREDITS.md](CREDITS.md).

@@ -114,20 +114,20 @@ export function cutter(take: (bytes: Bytes) => void, most: () => number): (bytes
 
 /** What the phone needs to find the computer and be let in. */
 export interface Invitation {
-  name: string;
   /** Where the computer may be found, the likeliest first. */
   at: string[];
   secret: Bytes;
 }
 const START = 'argodive:1.';
-export const toCode = ({ name, at, secret }: Invitation) => START + btoa(String.fromCharCode(...encoder.encode(JSON.stringify([name, at, btoa(String.fromCharCode(...secret))])))).replace(/=+$/, '');
+const KEY = 32;
+/** Kept short, because every letter makes the squares of the code smaller and harder to scan. */
+export const toCode = ({ at, secret }: Invitation) => START + btoa(String.fromCharCode(...secret, ...encoder.encode(at.join(' ')))).replace(/=+$/, '');
 export function fromCode(code: string): Invitation | undefined {
   if (!code.startsWith(START)) return undefined;
   try {
-    const bytes = (text: string) => Uint8Array.from(atob(text), (letter) => letter.charCodeAt(0));
-    const [name, at, key] = JSON.parse(new TextDecoder().decode(bytes(code.slice(START.length)))) as [string, string[], string];
-    const secret = bytes(key);
-    return typeof name === 'string' && Array.isArray(at) && at.every((each) => /^[\w.-]+:\d{1,5}$/.test(each)) && secret.length === 32 ? { name, at, secret } : undefined;
+    const bytes = Uint8Array.from(atob(code.slice(START.length)), (letter) => letter.charCodeAt(0));
+    const at = new TextDecoder().decode(bytes.slice(KEY)).split(' ');
+    return at.every((each) => /^[\w.-]+:\d{1,5}$/.test(each)) ? { at, secret: bytes.slice(0, KEY) } : undefined;
   } catch {
     return undefined;
   }
