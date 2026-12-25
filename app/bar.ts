@@ -21,7 +21,7 @@ const MOST_STEPS = 6;
 export interface BarOptions {
   bridge: BarBridge;
   /** Replaced in the preview, where there is no microphone. */
-  mic?: typeof startMic;
+  mic?: (...args: [...Required<Parameters<typeof startMic>>, signal: AbortSignal]) => Promise<Mic>;
   /** Replaced on a phone, where a page cannot speak. */
   voice?: Voice;
   /** What a press on the eyes does. On a phone it also puts Dive away, because there is no key for that. */
@@ -80,7 +80,8 @@ export function mountBar(host: HTMLElement, { bridge, mic: openMic = startMic, v
   let state: BarState = REST;
   let settings: Settings = SETTINGS;
   let mic: Mic | null = null;
-  let wantsMic = false;
+  /** The microphone takes a moment to open, and the person may change their mind meanwhile. */
+  let opening: AbortController | null = null;
   let holding = false;
 
   // Silence ends a tapped request; a held key ends it by letting go.
@@ -89,27 +90,33 @@ export function mountBar(host: HTMLElement, { bridge, mic: openMic = startMic, v
   });
 
   async function setMic(on: boolean) {
-    wantsMic = on;
     if (!on) {
+      opening?.abort();
+      opening = null;
       mic?.stop();
       mic = null;
       eyes.voice(0);
       return;
     }
-    if (mic) return;
+    if (mic || opening) return;
+    const { signal } = (opening = new AbortController());
     try {
       const opened = await openMic(
         // Dive does not listen to itself.
         (samples) => voice.talking() || bridge.sound(samples),
         (level) => eyes.voice(level),
         settings.microphone,
+        signal,
       );
-      if (!wantsMic || mic) return opened.stop();
+      if (signal.aborted) return opened.stop();
+      opening = null;
       mic = opened;
       // Only from now on is anything heard.
       input.placeholder = hint(state);
       eyes.mood(mood(state));
     } catch (error) {
+      if (signal.aborted) return;
+      opening = null;
       bridge.deaf((error as Error).name === 'NotAllowedError' ? 'blocked' : 'missing');
     }
   }

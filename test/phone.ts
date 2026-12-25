@@ -17,6 +17,8 @@ const AI = 8765;
 const LINK = 41_000;
 const PAGES = 9334;
 const ANSWER_MS = 15_000;
+/** How long the AI takes over something slow. */
+const SLOW_MS = 20_000;
 /** The same app with a higher version. */
 const NEWER = process.argv[3] ?? 'newer.apk';
 mkdirSync('shots', { recursive: true });
@@ -125,7 +127,7 @@ const ai = Bun.serve({
     if (request.url.endsWith('/models')) return Response.json({ data: [{ id: 'played' }] });
     const body = (await request.json()) as Asked;
     asked.push(body);
-    if (/take your time/.test(JSON.stringify(body.messages.at(-1)))) await sleep(8_000);
+    if (/take your time/.test(JSON.stringify(body.messages))) await sleep(SLOW_MS);
     const [name, args] = think(body);
     return Response.json({ choices: [{ message: { content: null, tool_calls: [{ id: 'one', type: 'function', function: { name, arguments: JSON.stringify(args) } }] } }] });
   },
@@ -264,7 +266,8 @@ async function putAway(bar: Page) {
         console.log('a touch on the eyes was missed', JSON.stringify(await room()));
         continue;
       }
-      await sleep(i * 120);
+      // A finger aims at what has come to rest.
+      await sleep(350 + i * 100);
       await tap(at);
       if (await becomes(true)) good++;
       else await bar.click('.close');
@@ -272,13 +275,23 @@ async function putAway(bar: Page) {
     }
     check(`one touch on ${at} puts it away`, good === 5, `${good} of 5`);
   }
+  // Away again before the microphone was open, and back at once
+  for (let i = 0; i < 4; i++) {
+    await bar.click('.face');
+    await sleep(60);
+    await bar.click(i % 2 ? '.close' : '.face');
+    await sleep(60);
+  }
+  await bar.click('.face');
+  check('it listens after a change of mind', await until('it listens', async () => (await bar.run(`document.querySelector('textarea').placeholder`)) === 'Listening', 10_000).then(() => true, () => false), await bar.mode());
+  await bar.click('.close');
   await bar.run(`window.fromAndroid({ event: 'ask', value: 'take your time' })`);
   await until('it works', async () => (await bar.mode()) === 'working');
   await seen(false);
   await shoot('works');
   await tap('.close');
   check('one touch ends the work', await becomes(true), await bar.mode());
-  await sleep(9_000);
+  await sleep(SLOW_MS);
   check('and it stays away', (await bar.mode()) === 'rest', await bar.mode());
 }
 

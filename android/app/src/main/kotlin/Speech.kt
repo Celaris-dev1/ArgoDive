@@ -108,7 +108,8 @@ class Ears(private val context: Context, private val tell: (String, Any?) -> Uni
             else -> {
                 errors += 1
                 if (errors > MOST_ERRORS) return give("missing")
-                if (here && SpeechRecognizer.isRecognitionAvailable(context)) {
+                // The last one may still be closing.
+                if (here && error != SpeechRecognizer.ERROR_RECOGNIZER_BUSY && SpeechRecognizer.isRecognitionAvailable(context)) {
                     here = false
                     knows = false
                 }
@@ -125,7 +126,7 @@ class Ears(private val context: Context, private val tell: (String, Any?) -> Uni
     }
 
     private fun again() {
-        main.postDelayed(::listen, AGAIN_MS)
+        main.postDelayed(::listen, AGAIN_MS * (errors + 1))
     }
 
     override fun onRmsChanged(loud: Float) {

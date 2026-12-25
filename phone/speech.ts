@@ -5,7 +5,7 @@ import type { BarState } from '../app/state.ts';
 import { native, on, tell } from './native.ts';
 
 export interface Ears {
-  open(sound: unknown, level: (level: number) => void): Promise<Mic>;
+  open(sound: unknown, level: (level: number) => void, device: unknown, signal: AbortSignal): Promise<Mic>;
 }
 /** `words` gets everything heard so far, `over` comes after a pause. */
 export function ears(hear: { words(words: string): void; over(): void; deaf(why: BarState['deaf']): void }): Ears {
@@ -18,18 +18,22 @@ export function ears(hear: { words(words: string): void; over(): void; deaf(why:
   on<number>('level', (now) => level?.(now));
   on<BarState['deaf']>('deaf', hear.deaf);
   return {
-    async open(_, onLevel) {
+    async open(_, onLevel, _device, signal) {
       level = onLevel;
       const opened = new Promise<void>((resolve) => (ready = resolve));
+      let listening = true;
+      // Once is enough: later it would stop the one that came after.
+      const stop = () => {
+        if (!listening) return;
+        listening = false;
+        level = undefined;
+        tell('unlisten');
+      };
+      signal.addEventListener('abort', stop);
       const why = await native<BarState['deaf'] | null>('listen');
       if (why) throw Object.assign(new Error('Not heard.'), { name: why === 'blocked' ? 'NotAllowedError' : 'NotFoundError' });
       await opened;
-      return {
-        stop() {
-          level = undefined;
-          tell('unlisten');
-        },
-      };
+      return { stop };
     },
   };
 }
