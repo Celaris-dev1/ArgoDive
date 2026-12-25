@@ -94,3 +94,15 @@
   padding: 6px 0;
   cursor: pointer;
 }
+.settings .code {
+  width: 232px;
+  margin: 20px 0 12px;
+}
+.settings .code svg {
+  display: block;
+  width: 100%;
+}
+.settings .code figcaption {
+  margin-top: 8px;
+  color: var(--ink-2);
+}

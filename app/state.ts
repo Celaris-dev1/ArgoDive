@@ -84,6 +84,10 @@ export interface Settings {
   autoSend: boolean;
   /** How well Dive hears: the larger voice is more accurate and a bigger download. */
   voice: Voice;
+  /** Phones that scanned the code may use Dive here. */
+  phone: boolean;
+  /** Where phones look for this computer. */
+  phonePort: number;
   /** The introduction has been finished. */
   welcomed: boolean;
 }
@@ -100,6 +104,8 @@ export const SETTINGS: Settings = {
   microphone: '',
   autoSend: true,
   voice: 'small',
+  phone: false,
+  phonePort: 0,
   welcomed: false,
 };
 
@@ -156,8 +162,19 @@ export interface AiNow {
   invited: boolean;
 }
 
+/** How things stand with the phone. */
+export interface PhoneNow {
+  /** What the phone scans; empty while phones are not let in. */
+  code: string;
+  connected: boolean;
+}
+
 export interface SettingsBridge {
   ai: AiBridge;
+  phone(): Promise<PhoneNow>;
+  onPhone(listener: (now: PhoneNow) => void): void;
+  /** Phones that scanned the code so far no longer get in. */
+  forgetPhones(): void;
   load(): Promise<Settings & AiNow & { atLogin: boolean }>;
   /** False when another program already has the shortcut. */
   save(change: Partial<Settings & { atLogin: boolean }>): Promise<boolean>;

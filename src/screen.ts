@@ -275,6 +275,12 @@ export class Screen {
     return done;
   }
 
+  /** What the window in use looks like now, for somebody who is not in front of it. */
+  async shown(signal?: AbortSignal): Promise<Picture | undefined> {
+    await this.see(signal);
+    return this.last ? this.light(this.last) : undefined;
+  }
+
   /** The picture of the newest look, made light to send. */
   light(look: Look): Picture | undefined {
     return look.picture && (this.own.lighten?.(look.picture) ?? look.picture);

@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron';
-import type { AiBridge, BarBridge, BarState, Drawing, Settings, SettingsBridge, Spot, WelcomeBridge } from './state.ts';
+import type { AiBridge, BarBridge, BarState, Drawing, PhoneNow, Settings, SettingsBridge, Spot, WelcomeBridge } from './state.ts';
 
 const send =
   (name: string) =>
@@ -43,6 +43,9 @@ const settings: SettingsBridge = {
   load: () => ipcRenderer.invoke('settings'),
   save: (change) => ipcRenderer.invoke('save', change),
   onLoading: (listener) => void ipcRenderer.on('loading', (_, part: number | undefined) => listener(part)),
+  phone: () => ipcRenderer.invoke('phone'),
+  onPhone: (listener) => void ipcRenderer.on('phone', (_, now: PhoneNow) => listener(now)),
+  forgetPhones: send('forget-phones'),
 };
 const ask =
   (name: keyof WelcomeBridge) =>

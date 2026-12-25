@@ -1,6 +1,7 @@
 /** The desktop app: a small bar at the bottom of the screen and a see-through layer for drawing. */
 import { app, BrowserWindow, desktopCapturer, globalShortcut, ipcMain, Menu, nativeImage, nativeTheme, net, screen as displays, session as web, shell, systemPreferences, Tray, utilityProcess } from 'electron';
 import type { BrowserWindowConstructorOptions, UtilityProcess } from 'electron';
+import { randomBytes } from 'node:crypto';
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
@@ -13,33 +14,29 @@ import { memory } from '../src/habits.ts';
 import type { Habits, Memory } from '../src/habits.ts';
 import type { Pixels } from '../src/aim.ts';
 import { hands } from '../src/hands.ts';
+import type { ToComputer, ToPhone } from '../src/link.ts';
 import { ensureDriver } from '../src/install.ts';
 import { complete } from '../src/instant.ts';
-import { connect, noAI } from '../src/model.ts';
-import type { Ask } from '../src/model.ts';
 import { numberSaid, wantsNumbers } from '../src/numbers.ts';
-import { address, local, models, own, tryOut, whose } from '../src/providers.ts';
 import { Screen } from '../src/screen.ts';
 import type { Action, Picture, Rect } from '../src/screen.ts';
 import { ensureSpeech } from '../src/speech.ts';
 import type { FromEars, ToEars } from './ears.ts';
-import { checkInvite, forgetSecret, loadSecret, saveSecret, tidy } from './secrets.ts';
+import { letPhonesIn } from './phones.ts';
+import type { Phones } from './phones.ts';
+import { forgetSecret, loadSecret, saveSecret } from './secrets.ts';
 import { Session } from './session.ts';
-import { SETTINGS, SPOTS } from './state.ts';
-import type { Access, AI, AiBridge, Care, Drawing, Service, Settings, Spot, Voice, WelcomeBridge } from './state.ts';
+import { REST, SETTINGS, SPOTS } from './state.ts';
+import type { Access, AiBridge, BarState, Care, Drawing, PhoneNow, Settings, Spot, Voice, WelcomeBridge } from './state.ts';
+import { checkInvite, GATEWAY as ARGO, PAGE, thinking } from './think.ts';
 import { keepUpdated } from './update.ts';
 import { toLayout, watcher } from './watch.ts';
 
-const GATEWAY = process.env.DIVE_BASE_URL || 'https://argoai.top/dive/v1';
-const PAGE = 'https://argoai.top/dive';
+const GATEWAY = process.env.DIVE_BASE_URL || ARGO;
 const FEEDBACK = `${PAGE}#feedback`;
 const BAR = { width: 580, height: 420 };
 /** The work goes on once the mouse has been still this long. */
 const STILL_MS = 1_400;
-/** An answer usually takes a second or two; after this long the connection is taken for lost. */
-const LOST_MS = 9_000;
-/** The person's own AI answers in under a second when all is well, so a lost request is noticed sooner. */
-const OWN_LOST_MS = 2_500;
 const CARES: Care[] = ['risky', 'all', 'show'];
 /** A screen looked at longer ago than this may have changed. */
 const STALE_MS = 4_000;
@@ -89,10 +86,9 @@ function loadSettings(): Partial<Settings> {
 
 export async function start() {
   nativeTheme.themeSource = 'light';
-  let invite = process.env.DIVE_API_KEY || (await loadSecret(home, 'invite'));
-  let key = await loadSecret(home, 'key');
+  const kept = { invite: process.env.DIVE_API_KEY || (await loadSecret(home, 'invite')), key: await loadSecret(home, 'key') };
   // People who came in with a code before there was a choice keep Argo's AI.
-  let settings: Settings = { ...SETTINGS, ...(invite ? { ai: { from: 'argo' } } : {}), ...loadSettings() };
+  let settings: Settings = { ...SETTINGS, ...(kept.invite ? { ai: { from: 'argo' } } : {}), ...loadSettings() };
   function keep(change: Partial<Settings>) {
     settings = { ...settings, ...change };
     mkdirSync(home, { recursive: true });
@@ -229,23 +225,27 @@ export async function start() {
   let habits = loadHabits();
   const remembered = () => (settings.learn ? habits : undefined);
   const watch = watcher(here, toLayout);
-  const kept = keeping({ desktop: app.getPath('desktop'), documents: app.getPath('documents'), downloads: app.getPath('downloads') }, app.getPath('home'));
+  const places = keeping({ desktop: app.getPath('desktop'), documents: app.getPath('documents'), downloads: app.getPath('downloads') }, app.getPath('home'));
   const needsFront = new Set<string>();
-  const view = (driver: Driver) => new Screen(driver, undefined, { needsFront, hands, pid: process.pid, aside, lighten, pixels, isPrivate, ...kept, watch: (...what) => aside(() => watch(...what)), about: settings.notes ? `${kept.about}\nThe person asked you to always keep this in mind: ${settings.notes}` : kept.about });
+  const view = (driver: Driver) => new Screen(driver, undefined, { needsFront, hands, pid: process.pid, aside, lighten, pixels, isPrivate, ...places, watch: (...what) => aside(() => watch(...what)), about: settings.notes ? `${places.about}\nThe person asked you to always keep this in mind: ${settings.notes}` : places.about });
   const isPrivate = (name: string) => {
     const app = name.toLowerCase();
     return settings.hidden.toLowerCase().split(',').some((each) => each.trim() !== '' && app.includes(each.trim()));
   };
-  function model(): Ask {
-    const { ai } = settings;
-    if (ai.from === 'own') return connect(own(ai.baseUrl, key, ai.model, send), OWN_LOST_MS);
-    if (ai.from === 'none' || !invite) return noAI;
-    return connect(
-      // The gateway picks the quickest AI itself; asking again is only for a connection that got lost.
-      { baseUrl: GATEWAY, apiKey: invite, effort: 'low', models: process.env.DIVE_MODEL?.split(',') ?? ['argo-dive', 'argo-dive'], send },
-      process.env.DIVE_MODEL ? undefined : LOST_MS,
-    );
-  }
+  const mind = thinking({
+    gateway: GATEWAY,
+    send,
+    kept,
+    ai: () => settings.ai,
+    choose(ai) {
+      keep({ ai });
+      warm();
+      void listen().catch(() => {});
+    },
+    keep: async (name, value) => (value ? saveSecret(home, name, value).catch(() => {}) : forgetSecret(home, name)),
+    getCode: () => void shell.openExternal(PAGE),
+    ...(process.env.DIVE_MODEL ? { models: process.env.DIVE_MODEL.split(',') } : {}),
+  });
   /** Shaking hands with the service takes a few round trips, so that happens while the person is still talking. */
   function warm() {
     const { ai } = settings;
@@ -254,6 +254,8 @@ export async function start() {
   /** What was begun while the person was still finishing the sentence. */
   let head: (Head & { stop: AbortController; at: number }) | null = null;
   let current: Screen | null = null;
+  let phones: Phones | null = null;
+  let now: BarState = REST;
   let leaving: ReturnType<typeof setTimeout> | undefined;
   const session: Session = new Session(
     async (task, hooks, signal, past) => {
@@ -272,7 +274,7 @@ export async function start() {
         return await dive(
           task,
           screen,
-          model(),
+          mind.model(),
           {
             ...hooks,
             care: settings.care,
@@ -294,6 +296,7 @@ export async function start() {
               if (event.type === 'acted') {
                 mouse.act(false);
                 stopKey(true);
+                if (phones?.connected) void screen.shown().then((picture) => picture && phones?.send({ type: 'picture', ...picture }), () => {});
               }
               if (event.type === 'step') {
                 mouse.act(true);
@@ -318,6 +321,8 @@ export async function start() {
       }
     },
     (state) => {
+      now = state;
+      phones?.send({ type: 'state', state });
       if (state.mode === 'rest') draw({ type: 'clear' });
       bar.webContents.send('state', state);
       clearTimeout(leaving);
@@ -340,7 +345,7 @@ export async function start() {
       if (!session.ahead()) return;
       const stop = new AbortController();
       head?.stop.abort();
-      head = { ...headStart(words, view(driver), model(), { mark: true, care: settings.care, memory: remembered() }, stop.signal, past), stop, at: Date.now() };
+      head = { ...headStart(words, view(driver), mind.model(), { mark: true, care: settings.care, memory: remembered() }, stop.signal, past), stop, at: Date.now() };
     }).catch(() => {});
   }
 
@@ -522,7 +527,7 @@ export async function start() {
     });
   }
   const guided: { [K in keyof WelcomeBridge]?: (...args: never[]) => unknown } = {
-    load: () => ({ ai: settings.ai, invited: Boolean(invite), settings }),
+    load: () => ({ ai: settings.ai, invited: Boolean(kept.invite), settings }),
     access: () => access(),
     allow: (what: unknown) => allow(what === 'see' ? 'see' : 'use'),
     talk: () => {
@@ -535,6 +540,7 @@ export async function start() {
     voice: (voice: unknown) => useVoice(voice === 'large' ? 'large' : 'small', (part) => guide?.webContents.send('loading', part)),
     finish: (task: string) => {
       keep({ welcomed: true });
+      void phoneLine();
       guide?.close();
       settle();
       if (task) session.submit(String(task));
@@ -558,55 +564,8 @@ export async function start() {
     await shell.openExternal(ACCESS_PAGE[what]);
   }
 
-  function choose(ai: AI) {
-    keep({ ai });
-    warm();
-    void listen().catch(() => {});
-  }
-  /** The key that is kept only ever goes to the service it was given for. */
-  const keyFor = (typed: string, baseUrl: string) => typed.trim() || (settings.ai.from === 'own' && settings.ai.baseUrl === baseUrl ? key : '');
-  const say = (error: unknown) => ({ wrong: error instanceof Error && !/fetch|net::|ERR_/i.test(error.message) ? error.message : "I couldn't reach it. Check the address and your internet." });
-  const thinking: { [K in keyof AiBridge]: (...args: never[]) => unknown } = {
-    find: async (typed: string, at: string) => {
-      const known = String(at) ? undefined : (whose(String(typed)) ?? (String(typed).trim() ? undefined : settings.ai.from === 'own' ? settings.ai : undefined));
-      const baseUrl = known?.baseUrl ?? address(String(at));
-      if (!baseUrl) return String(at) ? { wrong: "That address doesn't look right." } : { needs: 'address' };
-      try {
-        const names = await models(baseUrl, keyFor(String(typed), baseUrl), send);
-        return names.length > 0 ? { name: known?.name ?? new URL(baseUrl).hostname, baseUrl, models: names } : { wrong: 'It has no models that fit.' };
-      } catch (error) {
-        return say(error);
-      }
-    },
-    local: () => local(send),
-    use: async (service: Service, typed: string, name: string) => {
-      const baseUrl = address(String(service.baseUrl));
-      if (!baseUrl) return { wrong: "That address doesn't look right." };
-      const using = keyFor(String(typed), baseUrl);
-      try {
-        const ms = await tryOut(own(baseUrl, using, String(name), send));
-        key = using;
-        if (using) await saveSecret(home, 'key', using).catch(() => {});
-        else forgetSecret(home, 'key');
-        choose({ from: 'own', name: String(service.name), baseUrl, model: String(name) });
-        return { ms };
-      } catch (error) {
-        return say(error);
-      }
-    },
-    letIn: async (typed: string) => {
-      const code = tidy(String(typed)) || invite;
-      const answer = await checkInvite(GATEWAY, code);
-      if (answer !== 'good') return answer;
-      if (code !== invite) await saveSecret(home, 'invite', code).catch(() => {});
-      invite = code;
-      choose({ from: 'argo' });
-      return answer;
-    },
-    getCode: () => void shell.openExternal(PAGE),
-  };
   ipcMain.handle('ai', (event, name: keyof AiBridge, ...args) =>
-    event.sender === guide?.webContents || event.sender === panel?.webContents ? thinking[name]?.(...(args as never[])) : undefined,
+    event.sender === guide?.webContents || event.sender === panel?.webContents ? (mind.bridge[name] as ((...all: unknown[]) => unknown) | undefined)?.(...args) : undefined,
   );
 
   let panel: BrowserWindow | null = null;
@@ -618,12 +577,13 @@ export async function start() {
     });
   }
   ipcMain.handle('settings', (event) =>
-    event.sender === panel?.webContents ? { ...settings, invited: Boolean(invite), atLogin: app.getLoginItemSettings().openAtLogin } : null,
+    event.sender === panel?.webContents ? { ...settings, invited: Boolean(kept.invite), atLogin: app.getLoginItemSettings().openAtLogin } : null,
   );
-  ipcMain.handle('save', (event, change: Partial<Settings & { atLogin: boolean }>) => {
+  ipcMain.handle('save', async (event, change: Partial<Settings & { atLogin: boolean }>) => {
     if (event.sender !== panel?.webContents) return false;
     if (typeof change.atLogin === 'boolean') app.setLoginItemSettings({ openAtLogin: change.atLogin });
-    for (const name of ['autoSend', 'stay', 'speak', 'learn'] as const) if (typeof change[name] === 'boolean') keep({ [name]: change[name] });
+    for (const name of ['autoSend', 'stay', 'speak', 'learn', 'phone'] as const) if (typeof change[name] === 'boolean') keep({ [name]: change[name] });
+    if (typeof change.phone === 'boolean') await phoneLine();
     if (change.learn === false) {
       rmSync(HABITS, { force: true });
       habits = loadHabits();
@@ -642,6 +602,51 @@ export async function start() {
     }
     shortcut(before);
     return false;
+  });
+
+  /** Opens or closes the way in for phones. */
+  async function phoneLine() {
+    phones?.close();
+    phones = null;
+    if (settings.phone && settings.welcomed) {
+      let secret = await loadSecret(home, 'phone');
+      if (!secret) {
+        secret = randomBytes(32).toString('base64');
+        await saveSecret(home, 'phone', secret).catch(() => {});
+      }
+      const open = await letPhonesIn({ secret: new Uint8Array(Buffer.from(secret, 'base64')), port: settings.phonePort }, { change: tellPhone, message: fromPhone }).catch(() => null);
+      phones = open;
+      if (open && open.port !== settings.phonePort) keep({ phonePort: open.port });
+    }
+    tellPhone();
+  }
+  const phoneNow = (): PhoneNow => ({ code: phones?.code() ?? '', connected: Boolean(phones?.connected) });
+  function tellPhone() {
+    panel?.webContents.send('phone', phoneNow());
+    // Whoever just came in sees at once what is going on.
+    phones?.send({ type: 'state', state: now });
+  }
+  function fromPhone(message: ToComputer, answer: (message: ToPhone<BarState>) => void) {
+    if (message.type === 'submit') session.submit(String(message.text).slice(0, 4000));
+    else if (message.type === 'confirm' && now.mode === 'confirm' && message.about === now.text) session.confirm(message.yes === true);
+    else if (message.type === 'stop') session.stop();
+    else if (message.type === 'again') session.again();
+    else if (message.type === 'look' && !current) {
+      void control()
+        .then(async (driver) => {
+          const screen = view(driver);
+          await screen.look();
+          const picture = await screen.shown();
+          if (picture) answer({ type: 'picture', ...picture });
+        })
+        .catch(() => {});
+    }
+  }
+  ipcMain.handle('phone', (event) => (event.sender === panel?.webContents ? phoneNow() : null));
+  ipcMain.on('forget-phones', (event) => {
+    if (event.sender !== panel?.webContents) return;
+    forgetSecret(home, 'phone');
+    void phoneLine();
   });
 
   settle();
@@ -684,18 +689,20 @@ export async function start() {
   bar.webContents.send('settings', settings);
   put(settings.spot);
   session.close();
+  void phoneLine();
   if (!settings.welcomed) welcome();
   app.on('second-instance', open);
   app.on('will-quit', () => {
     globalShortcut.unregisterAll();
+    phones?.close();
     void driver?.then((running) => running.close()).catch(() => {});
   });
   // Ready before the first request, so it does not wait for this.
   void control().catch(() => {});
   if (settings.welcomed) void listen().catch(() => {});
   // A code that was taken back is asked for again.
-  if (settings.ai.from === 'argo' && invite && !process.env.DIVE_API_KEY && (await checkInvite(GATEWAY, invite)) === 'bad') {
-    invite = '';
+  if (settings.ai.from === 'argo' && kept.invite && !process.env.DIVE_API_KEY && (await checkInvite(GATEWAY, kept.invite)) === 'bad') {
+    kept.invite = '';
     forgetSecret(home, 'invite');
     keep({ ai: { from: 'none' } });
     if (settings.welcomed) openSettings();

@@ -1,18 +1,21 @@
-/** The settings window: four short pages, and eyes that show whether the chosen microphone hears you. */
+/** The settings window: five short pages, and eyes that show whether the chosen microphone hears you. */
+import qrcode from 'qrcode-generator';
 import { mountAi } from './ai.ts';
 import { createEyes } from './eyes.ts';
 import { startMic } from './mic.ts';
 import type { Mic } from './mic.ts';
 import { keyNames } from './state.ts';
-import type { Care, SettingsBridge } from './state.ts';
+import type { Care, PhoneNow, SettingsBridge } from './state.ts';
 
 const MODIFIERS: Record<string, string> = { Control: 'Control', Shift: 'Shift', Alt: 'Alt', Meta: 'Super' };
-const PAGES = ['AI', 'Voice', 'Safety', 'General'] as const;
+const PAGES = ['AI', 'Voice', 'Safety', 'Phone', 'General'] as const;
 const CARES: [Care, string, string][] = [
   ['risky', 'Anything risky', 'Sending, paying, deleting, installing'],
   ['all', 'Every step', ''],
   ['show', 'Only show me how', 'Dive points, and you do the clicking'],
 ];
+/** Where the newest app for Android can be had. */
+const APP = 'https://github.com/Celaris-dev1/ArgoDive/releases';
 const toggle = (id: string, label: string, small = '') =>
   `<div class="row"><label for="${id}">${label}<small>${small}</small></label><input id="${id}" type="checkbox" role="switch"></div>`;
 
@@ -32,6 +35,11 @@ export async function mountSettings(host: HTMLElement, bridge: SettingsBridge, m
       <section aria-label="Safety"><h1>Safety</h1>
         <fieldset><legend>Ask me before</legend>${CARES.map(([value, label, small]) => `<label><input type="radio" name="care" value="${value}"><span>${label}<small>${small}</small></span></label>`).join('')}</fieldset>
         <label class="over" for="s-hidden">Apps Dive never looks at</label><textarea id="s-hidden" spellcheck="false"></textarea></section>
+      <section aria-label="Phone"><h1>Phone</h1>
+        ${toggle('s-phone', 'Use Dive from your Android phone', 'On the same Wi-Fi as this computer')}
+        <figure class="code"><div></div><figcaption></figcaption></figure>
+        <button class="soft app" type="button">I need the app</button>
+        <button class="soft forget" type="button">Disconnect my phone</button></section>
       <section aria-label="General"><h1>General</h1>
         <div class="row"><span id="s-key">Call Dive with</span><button class="record" type="button" aria-labelledby="s-key"></button></div>
         <p class="taken" role="alert"></p>
@@ -146,5 +154,42 @@ export async function mountSettings(host: HTMLElement, bridge: SettingsBridge, m
       record.blur();
     });
   });
+  const code = $('.code');
+  let line: PhoneNow = { code: '', connected: false };
+  let app = false;
+  function showLine() {
+    code.hidden = !line.code || (line.connected && !app);
+    $('.code div').innerHTML = code.hidden ? '' : square(app ? APP : line.code);
+    $('.code figcaption').textContent = app ? 'Scan this with your camera, then install the app.' : 'Scan this in the Dive app.';
+    $('.app').textContent = app ? 'I have the app' : 'I need the app';
+    $('.app').hidden = !line.code || (line.connected && !app);
+    $('.forget').hidden = !line.connected;
+  }
+  const phone = $<HTMLInputElement>('#s-phone');
+  phone.checked = now.phone;
+  phone.addEventListener('change', () => void bridge.save({ phone: phone.checked }));
+  $('.app').addEventListener('click', () => {
+    app = !app;
+    showLine();
+  });
+  $('.forget').addEventListener('click', bridge.forgetPhones);
+  bridge.onPhone((next) => {
+    line = next;
+    if (line.connected) app = false;
+    showLine();
+  });
+  line = await bridge.phone();
+  showLine();
   await go('AI');
+}
+
+/** A code for a camera, as one drawing that stays sharp at any size. */
+function square(text: string): string {
+  const code = qrcode(0, 'M');
+  code.addData(text);
+  code.make();
+  const size = code.getModuleCount();
+  let path = '';
+  for (let y = 0; y < size; y++) for (let x = 0; x < size; x++) if (code.isDark(y, x)) path += `M${x} ${y}h1v1h-1z`;
+  return `<svg viewBox="-2 -2 ${size + 4} ${size + 4}" role="img" aria-label="Code for your phone" shape-rendering="crispEdges"><path d="${path}"/></svg>`;
 }
