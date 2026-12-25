@@ -448,3 +448,14 @@ test('keys that send are asked about', () => {
   const asks = (keys: string, app: string, title = '') => judge([{ do: 'keys', keys }], app, () => '', title).kind;
   expect([asks('ctrl+enter', 'Outlook'), asks('enter', 'Slack'), asks('enter', 'chrome.exe', '(2) WhatsApp - Google Chrome'), asks('enter', 'Notepad')]).toEqual(['ask', 'ask', 'ask', 'ok']);
 });
+
+test('one yes is for one time: sending is not repeated because the screen says nothing', async () => {
+  const pc = fakeComputer();
+  const person = people();
+  const send = act({ do: 'click', n: 2 });
+  const model = script(send, send, send, ['give_up', { text: 'x' }]);
+  await dive('answer Ada', new Screen(pc.driver), model.ask, person);
+  expect(JSON.stringify(model.seen[2])).toContain('agreed to this once');
+  expect(person.asked).toEqual(['Press "Send"', 'Press "Send" again']);
+  expect(pc.ran()).toBe(2);
+});

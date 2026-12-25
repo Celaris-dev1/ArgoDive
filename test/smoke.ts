@@ -50,6 +50,8 @@ try {
   ({ report, look } = await timed('type', () =>
     screen.act([{ do: 'type', n: Number(field), text: 'Argo Dive was here' }]),
   ));
+  // The picture is only taken when it is asked for.
+  await timed('picture', () => screen.see());
   console.log(report, describe(look));
   const written = look;
   if (process.platform === 'win32') {

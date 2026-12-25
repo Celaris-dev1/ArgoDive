@@ -419,7 +419,13 @@ export class Screen {
     }
 
     if (actions.every((action) => action.do === 'folder')) return { report: notes.join(' '), look: before, stuck: stopped };
-    let look = await this.look(signal);
+    let look = await this.look(signal).catch((error: unknown) => {
+      if (signal?.aborted || !this.whole || !(error instanceof DriverError)) throw error;
+      this.whole = false;
+      stopped = true;
+      notes.push('The whole screen could not be shown.');
+      return this.look(signal);
+    });
     const opened = main(look.windows, known);
     // Next to an app that was just opened, a smaller new window is only a pop-up of it.
     const beside = opened && this.current && !known.has(this.current.id) && opened.area <= this.current.area;
