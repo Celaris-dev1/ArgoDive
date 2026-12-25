@@ -512,3 +512,12 @@ test('a file is only put among the documents without asking', () => {
   expect(['~/Desktop/plan.txt', '%USERPROFILE%\\Documents\\a.txt', 'Desktop/plan.txt'].map(save)).toEqual(['ok', 'ok', 'ok']);
   expect(['~/.bashrc', 'C:\\Windows\\a.txt', '~/Desktop/../.profile'].map(save)).toEqual(['ask', 'ask', 'ask']);
 });
+
+test('asked to be shown the way, words alone are sent back once', async () => {
+  const model = script(['done', { text: 'It is under Statistics.', answered: true }], ['mark', { marks: [{ kind: 'circle', n: 2, text: 'Here' }], say: 'Press this.' }]);
+  const drawn: unknown[] = [];
+  const outcome = await dive('show me how to send it', new Screen(fakeComputer().driver), model.ask, { ...people(), mark: (marks) => void drawn.push(...marks) });
+  expect(JSON.stringify(model.seen[1])).toContain('they want to be shown');
+  expect(drawn).toHaveLength(1);
+  expect(outcome).toMatchObject({ ok: true, text: 'Press this.' });
+});
