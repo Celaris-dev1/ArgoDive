@@ -3,6 +3,7 @@ package top.argoai.dive
 import android.annotation.SuppressLint
 import android.graphics.PixelFormat
 import android.graphics.Rect
+import android.os.Build
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.ViewConfiguration
@@ -35,6 +36,8 @@ class Bar(private val hands: Hands, answer: (Ask) -> Unit) {
         gravity = Gravity.TOP or Gravity.LEFT
         layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
         title = "Argo Dive"
+        // Otherwise it glides to its new place, and a finger that lands there meanwhile touches the app below.
+        if (Build.VERSION.SDK_INT >= 34) setCanPlayMoveAnimation(false)
     }
     /** What can be seen, inside the room. */
     private var seen = Rect(0, 0, 1, 1)

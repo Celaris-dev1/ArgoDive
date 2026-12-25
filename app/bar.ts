@@ -245,7 +245,8 @@ export function mountBar(host: HTMLElement, { bridge, mic: openMic = startMic, v
   face.addEventListener('pointermove', (event) => {
     if (!grab) return;
     const [x, y] = [event.screenX - grab.x, event.screenY - grab.y];
-    if (!grab.moved && Math.hypot(x, y) < 5) return;
+    // A finger is never quite still.
+    if (!grab.moved && Math.hypot(x, y) < (event.pointerType === 'touch' ? 24 : 5)) return;
     grab.moved = true;
     bridge.drag(x, y, false);
   });

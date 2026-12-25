@@ -226,14 +226,41 @@ async function putAway(bar: Page) {
     const { x, y } = (await bar.run(`(() => { const { left, top, width, height } = document.querySelector('${at}').getBoundingClientRect(); return { x: (innerWidth - left - width / 2) * devicePixelRatio, y: (innerHeight - top - height / 2) * devicePixelRatio }; })()`)) as { x: number; y: number };
     await shell(`input tap ${Math.round(right - x)} ${Math.round(bottom - y)}`);
   };
+  /** What is really on the screen in a part of the bar where nothing is written: white is the bar. */
+  const white = async (rest: boolean) => {
+    const { right, bottom } = await room();
+    const run = Bun.spawn(['adb', 'exec-out', 'screencap'], { stdout: 'pipe' });
+    const shot = Buffer.from(await new Response(run.stdout).arrayBuffer());
+    const [x, y] = rest ? [right - 8, bottom - 90] : [right - 540, bottom - 42];
+    const at = 16 + (y * shot.readUInt32LE(0) + x) * 4;
+    return shot.length > at + 2 && shot[at]! > 245 && shot[at + 1]! > 245 && shot[at + 2]! > 245;
+  };
+  const seen = async (rest: boolean) => {
+    const from = performance.now();
+    while (performance.now() - from < 4_000) if (await white(rest)) return Math.round(performance.now() - from);
+    return null;
+  };
+  await sleep(1_000);
+  check('the eyes can be seen', (await seen(true)) !== null);
+  await tap('.face');
+  const shown = await seen(false);
+  await shoot('open');
+  check('the bar can be seen', shown !== null);
+  await tap('.close');
+  const gone = await seen(true);
+  await shoot('closed');
+  check('the eyes can be seen again', gone !== null);
+  console.log(`TIME until it is seen: open ${shown} ms, closed ${gone} ms`);
   const becomes = (rest: boolean) => until(rest ? 'it is away' : 'it is there', async () => ((await bar.mode()) === 'rest') === rest, 1_500).then(() => true, () => false);
   for (const at of ['.face', '.close']) {
     let good = 0;
     for (let i = 0; i < 5; i++) {
       await tap('.face');
-      if (!(await becomes(false))) continue;
+      if (!(await becomes(false))) {
+        console.log('a touch on the eyes was missed', JSON.stringify(await room()));
+        continue;
+      }
       await sleep(i * 120);
-      if (at === '.close' && i === 4) await shoot('open');
       await tap(at);
       if (await becomes(true)) good++;
       else await bar.click('.close');
@@ -243,7 +270,7 @@ async function putAway(bar: Page) {
   }
   await bar.run(`window.fromAndroid({ event: 'ask', value: 'take your time' })`);
   await until('it works', async () => (await bar.mode()) === 'working');
-  await sleep(600);
+  await seen(false);
   await shoot('works');
   await tap('.close');
   check('one touch ends the work', await becomes(true), await bar.mode());
@@ -255,9 +282,10 @@ async function putAway(bar: Page) {
 async function updateItself() {
   const version = async () => /versionName=(\S+)/.exec(await shell(`dumpsys package ${APP}`))?.[1];
   const old = await version();
+  await shell(`settings put secure enabled_accessibility_services ${APP}/${APP}.Hands && settings put secure accessibility_enabled 1`);
   await shell('input keyevent HOME');
-  await sleep(1_500);
   const bar = await page('bar');
+  await sleep(1_500);
   const url = `http://127.0.0.1:${AI}/newer.apk`;
   const refused = await bar.ask('update', { url, asked: false }).then(() => '', (error: Error) => error.message);
   check('it installs nothing before the person lets it', refused === 'blocked' && (await version()) === old, refused);
