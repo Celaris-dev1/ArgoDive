@@ -41,6 +41,7 @@ async function run(): Promise<string> {
       await sleep(400 + Math.random() * 250);
     }
     console.log((await done).report);
+    ipcMain.removeAllListeners('key');
     // Each way of pressing has to arrive once.
     const arrived: string[] = [];
     ipcMain.on('arrived', (_, key: string) => arrived.push(key));
