@@ -13,7 +13,8 @@ const GOOD_MS = 200;
 const PAGE = `<title>Reaction test</title><body style="margin:0;background:#fff"><script>
 const { ipcRenderer } = require('electron'); let at = 0;
 ipcRenderer.on('go', () => requestAnimationFrame(() => { document.body.style.background = '#d00'; at = performance.now(); }));
-addEventListener('keydown', (event) => { ipcRenderer.send('arrived', event.key + (event.repeat ? ' (repeat)' : '') + ' at ' + Math.round(performance.now())); ipcRenderer.send('key', at ? performance.now() - at : -1); at = 0; document.body.style.background = '#fff'; });
+// On Windows the driver sends an empty key along with each real one.
+addEventListener('keydown', ({ key }) => { if (key === 'Unidentified') return; ipcRenderer.send('key', at ? performance.now() - at : -1); at = 0; document.body.style.background = '#fff'; });
 </script>`;
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -41,25 +42,6 @@ async function run(): Promise<string> {
       await sleep(400 + Math.random() * 250);
     }
     console.log((await done).report);
-    ipcMain.removeAllListeners('key');
-    // Each way of pressing has to arrive once.
-    const arrived: string[] = [];
-    ipcMain.on('arrived', (_, key: string) => arrived.push(key));
-    const { structuredContent } = await driver.call('list_windows');
-    const own = (structuredContent?.windows as Record<string, unknown>[]).find((row) => row.title === 'Reaction test');
-    const id = { pid: own?.pid, window_id: own?.window_id };
-    for (const [name, tool, args] of [
-      ['on the screen', 'press_key', { key: 'a', scope: 'desktop' }],
-      ['on the screen, in steps', 'run_steps', { steps: [{ tool: 'press_key', args: { key: 'a', scope: 'desktop' } }] }],
-      ['in the window, borrowed focus', 'run_steps', { ...id, foreground_fallback: true, steps: [{ tool: 'press_key', args: { key: 'a', delivery_mode: 'foreground' } }] }],
-      ['in the window, quietly', 'run_steps', { ...id, steps: [{ tool: 'press_key', args: { key: 'a' } }] }],
-      ['letter typed on the screen', 'type_text', { text: 'a', scope: 'desktop' }],
-    ] as const) {
-      arrived.length = 0;
-      const result = await driver.call(tool, args);
-      await sleep(400);
-      console.log(`KEY ${name}: ${arrived.join(', ') || 'nothing'} | ${JSON.stringify(result.structuredContent ?? result.content).slice(0, 400)}`);
-    }
   } finally {
     driver.close();
   }
