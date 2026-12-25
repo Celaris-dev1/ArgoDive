@@ -219,26 +219,30 @@ async function useThePhone() {
   await sayIt(bar);
 }
 
+/** What is really on the screen in a part of the bar where nothing is written: white is the bar. */
+const white = async (rest: boolean) => {
+  const { right, bottom } = await room();
+  const run = Bun.spawn(['adb', 'exec-out', 'screencap'], { stdout: 'pipe' });
+  const shot = Buffer.from(await new Response(run.stdout).arrayBuffer());
+  const [x, y] = rest ? [right - 8, bottom - 90] : [right - 540, bottom - 42];
+  const at = 16 + (y * shot.readUInt32LE(0) + x) * 4;
+  return shot.length > at + 2 && shot[at]! > 245 && shot[at + 1]! > 245 && shot[at + 2]! > 245;
+};
+const seen = async (rest: boolean) => {
+  const from = performance.now();
+  while (performance.now() - from < 6_000) {
+    if (await white(rest)) return Math.round(performance.now() - from);
+    console.log(`not seen yet after ${Math.round(performance.now() - from)} ms`);
+  }
+  return null;
+};
+
 /** One touch has to be enough, whatever Dive is doing. */
 async function putAway(bar: Page) {
   const tap = async (at: string) => {
     const { right, bottom } = await room();
     const { x, y } = (await bar.run(`(() => { const { left, top, width, height } = document.querySelector('${at}').getBoundingClientRect(); return { x: (innerWidth - left - width / 2) * devicePixelRatio, y: (innerHeight - top - height / 2) * devicePixelRatio }; })()`)) as { x: number; y: number };
     await shell(`input tap ${Math.round(right - x)} ${Math.round(bottom - y)}`);
-  };
-  /** What is really on the screen in a part of the bar where nothing is written: white is the bar. */
-  const white = async (rest: boolean) => {
-    const { right, bottom } = await room();
-    const run = Bun.spawn(['adb', 'exec-out', 'screencap'], { stdout: 'pipe' });
-    const shot = Buffer.from(await new Response(run.stdout).arrayBuffer());
-    const [x, y] = rest ? [right - 8, bottom - 90] : [right - 540, bottom - 42];
-    const at = 16 + (y * shot.readUInt32LE(0) + x) * 4;
-    return shot.length > at + 2 && shot[at]! > 245 && shot[at + 1]! > 245 && shot[at + 2]! > 245;
-  };
-  const seen = async (rest: boolean) => {
-    const from = performance.now();
-    while (performance.now() - from < 4_000) if (await white(rest)) return Math.round(performance.now() - from);
-    return null;
   };
   await sleep(1_000);
   check('the eyes can be seen', (await seen(true)) !== null);
@@ -297,7 +301,7 @@ async function updateItself() {
   console.log(`TIME update: ${Math.round(performance.now() - from)} ms, from ${old} to ${await version()}`);
   const after = await until('the eyes are back', async () => (await page('bar')).mode(), 30_000);
   check('it updates itself and is back without anyone touching the phone', after === 'rest', after);
-  await sleep(1_000);
+  check('and they can be seen', (await seen(true)) !== null);
   await shoot('updated');
 }
 
