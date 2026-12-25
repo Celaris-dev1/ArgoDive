@@ -195,7 +195,8 @@ export async function mountHome(host: HTMLElement) {
     // Only the person can turn this on or off, on Android's own page.
     use.checked = !use.checked;
     asked = true;
-    tell('allow', { what: 'use' });
+    // Talking is how it is used, so that is asked for on the way.
+    void native('allow', { what: 'mic' }).then(() => tell('allow', { what: 'use' }));
   });
   $('.page-of').addEventListener('click', () => tell('allow', { what: 'app' }));
   const [all, speak] = [$<HTMLInputElement>('#p-all'), $<HTMLInputElement>('#p-speak')];
