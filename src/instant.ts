@@ -3,6 +3,7 @@
  * Anything that is not completely clear is left to the AI, because a wrong move is worse than a slow one.
  * The idea and part of the wording come from LocalDive (Apache-2.0); see CREDITS.md.
  */
+import type { HabitStep } from './habits.ts';
 import type { Action } from './screen.ts';
 
 export interface Step {
@@ -14,6 +15,8 @@ export interface Step {
   gone?: string;
   /** A window that comes up asks something, so this is not over yet. */
   alone?: true;
+  /** Done before by the AI, and found again on the screen by name. */
+  habit?: HabitStep;
   /** Nothing has to change on the screen for this to have worked. */
   unseen?: true;
 }

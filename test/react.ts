@@ -21,6 +21,7 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 async function run(): Promise<string> {
   const target = new BrowserWindow({ x: 150, y: 120, width: 600, height: 400, webPreferences: { nodeIntegration: true, contextIsolation: false } });
   await target.loadURL(`data:text/html,${encodeURIComponent(PAGE)}`);
+  app.focus({ steal: true });
   const driver = await startDriver(process.env.DIVE_DRIVER ?? (await ensureDriver(homedir())), join(tmpdir(), 'dive-react'));
   const times: number[] = [];
   ipcMain.on('key', (_, ms: number) => times.push(ms));
@@ -41,7 +42,9 @@ async function run(): Promise<string> {
       target.webContents.send('go');
       await sleep(400 + Math.random() * 250);
     }
-    console.log((await done).report);
+    const { report } = await done;
+    console.log(report);
+    if (!/^It changed/.test(report)) console.log('windows', JSON.stringify((await screen.windows()).slice(0, 6)));
   } finally {
     driver.close();
   }

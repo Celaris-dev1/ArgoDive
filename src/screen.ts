@@ -94,6 +94,7 @@ const MAX_TREE_CHARS = 30_000;
 const MAX_PICTURE_SIDE = 1280;
 /** An app that has not redrawn yet gets one more moment before we say nothing changed. */
 const SETTLE_MS = 350;
+const FRONT_WAIT_MS = 600;
 const OPEN_WAIT_MS = 8_000;
 const DRAW_WAIT_MS = 3_000;
 /** How long the save window gets to come up, and the file to be written. */
@@ -566,7 +567,11 @@ export class Screen {
     if (!this.current) throw new DriverError('No window is open.');
     if (this.popup !== null) return;
     await this.call('bring_to_front', { pid: this.current.pid, window_id: this.current.id }, signal);
-    if ((await this.windows(signal))[0]?.id !== this.current.id) throw new DriverError('Another window is in front.');
+    // A Mac says yes before the window is really there.
+    for (const until = Date.now() + FRONT_WAIT_MS; (await this.windows(signal))[0]?.id !== this.current.id; ) {
+      if (Date.now() > until) throw new DriverError('Another window is in front.');
+      await sleep(40, signal);
+    }
   }
 
   /** The same step aimed with the newest look; its old numbers stopped working when we looked again. */

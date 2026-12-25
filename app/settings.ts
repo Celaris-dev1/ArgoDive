@@ -35,6 +35,7 @@ export async function mountSettings(host: HTMLElement, bridge: SettingsBridge, m
       <section aria-label="General"><h1>General</h1>
         <div class="row"><span id="s-key">Call Dive with</span><button class="record" type="button" aria-labelledby="s-key"></button></div>
         <p class="taken" role="alert"></p>
+        ${toggle('s-learn', 'Do repeated tasks from memory', 'Turning this off forgets them')}
         ${toggle('s-login', 'Start with the computer')}</section>
     </main>`;
   const $ = <T extends HTMLElement>(selector: string) => host.querySelector(selector) as T;
@@ -84,7 +85,7 @@ export async function mountSettings(host: HTMLElement, bridge: SettingsBridge, m
   });
 
   mountAi($('.choose'), bridge.ai, now);
-  for (const [id, name] of [['#s-send', 'autoSend'], ['#s-stay', 'stay'], ['#s-speak', 'speak'], ['#s-login', 'atLogin']] as const) {
+  for (const [id, name] of [['#s-send', 'autoSend'], ['#s-stay', 'stay'], ['#s-speak', 'speak'], ['#s-learn', 'learn'], ['#s-login', 'atLogin']] as const) {
     const box = $<HTMLInputElement>(id);
     box.checked = now[name];
     box.addEventListener('change', () => void bridge.save({ [name]: box.checked }));

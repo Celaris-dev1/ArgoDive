@@ -1,7 +1,7 @@
 /** The desktop app: a small bar at the bottom of the screen and a see-through layer for drawing. */
 import { app, BrowserWindow, desktopCapturer, globalShortcut, ipcMain, Menu, nativeImage, nativeTheme, net, screen as displays, session as web, shell, systemPreferences, Tray, utilityProcess } from 'electron';
 import type { BrowserWindowConstructorOptions, UtilityProcess } from 'electron';
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { startDriver } from '../src/driver.ts';
@@ -9,6 +9,8 @@ import type { Driver } from '../src/driver.ts';
 import { dive, headStart } from '../src/engine.ts';
 import type { Head } from '../src/engine.ts';
 import { keeping } from '../src/folders.ts';
+import { memory } from '../src/habits.ts';
+import type { Habits, Memory } from '../src/habits.ts';
 import { ensureDriver } from '../src/install.ts';
 import { complete } from '../src/instant.ts';
 import { connect, noAI } from '../src/model.ts';
@@ -57,6 +59,16 @@ const home = process.env.DIVE_HOME || join(homedir(), '.argo-dive');
 function lighten(full: Picture): Picture {
   const data = nativeImage.createFromBuffer(Buffer.from(full.data, 'base64')).toJPEG(80).toString('base64');
   return data && data.length < full.data.length ? { ...full, mimeType: 'image/jpeg', data } : full;
+}
+const HABITS = join(home, 'habits.json');
+function loadHabits(): Memory {
+  let habits: Habits = {};
+  try {
+    habits = JSON.parse(readFileSync(HABITS, 'utf8')) as Habits;
+  } catch {
+    // Nothing has been learned yet.
+  }
+  return memory(habits, (now) => writeFileSync(HABITS, JSON.stringify(now), { mode: 0o600 }));
 }
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -208,6 +220,8 @@ export async function start() {
     if (on) globalShortcut.register('Escape', () => session.escape());
   }
 
+  let habits = loadHabits();
+  const remembered = () => (settings.learn ? habits : undefined);
   const watch = watcher(here, toLayout);
   const kept = keeping({ desktop: app.getPath('desktop'), documents: app.getPath('documents'), downloads: app.getPath('downloads') }, app.getPath('home'));
   const view = (driver: Driver) => new Screen(driver, undefined, { pid: process.pid, aside, lighten, isPrivate, ...kept, watch: (...what) => aside(() => watch(...what)), about: settings.notes ? `${kept.about}\nThe person asked you to always keep this in mind: ${settings.notes}` : kept.about });
@@ -255,6 +269,7 @@ export async function start() {
           {
             ...hooks,
             care: settings.care,
+            memory: remembered(),
             numbers(items) {
               hooks.numbers?.(items);
               draw({ type: 'numbers', items: items.map(({ n, at }) => ({ n, at: onOverlay(at) })) });
@@ -318,7 +333,7 @@ export async function start() {
       if (!session.ahead()) return;
       const stop = new AbortController();
       head?.stop.abort();
-      head = { ...headStart(words, view(driver), model(), { mark: true, care: settings.care }, stop.signal, past), stop, at: Date.now() };
+      head = { ...headStart(words, view(driver), model(), { mark: true, care: settings.care, memory: remembered() }, stop.signal, past), stop, at: Date.now() };
     }).catch(() => {});
   }
 
@@ -601,7 +616,11 @@ export async function start() {
   ipcMain.handle('save', (event, change: Partial<Settings & { atLogin: boolean }>) => {
     if (event.sender !== panel?.webContents) return false;
     if (typeof change.atLogin === 'boolean') app.setLoginItemSettings({ openAtLogin: change.atLogin });
-    for (const name of ['autoSend', 'stay', 'speak'] as const) if (typeof change[name] === 'boolean') keep({ [name]: change[name] });
+    for (const name of ['autoSend', 'stay', 'speak', 'learn'] as const) if (typeof change[name] === 'boolean') keep({ [name]: change[name] });
+    if (change.learn === false) {
+      rmSync(HABITS, { force: true });
+      habits = loadHabits();
+    }
     for (const name of ['hidden', 'notes'] as const) if (typeof change[name] === 'string') keep({ [name]: change[name].trim().slice(0, 2000) });
     if (change.care && CARES.includes(change.care)) keep({ care: change.care });
     if (change.voice === 'small' || change.voice === 'large') return useVoice(change.voice, (part) => panel?.webContents.send('loading', part));

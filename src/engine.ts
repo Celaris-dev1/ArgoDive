@@ -1,5 +1,7 @@
 /** The loop: look, decide, act, look again, and check the result before saying it is done. */
 import { MADE } from './folders.ts';
+import { asBefore, learn, learnable, plainAnswer, recall } from './habits.ts';
+import type { HabitStep, Memory } from './habits.ts';
 import { elsewhere, instant } from './instant.ts';
 import { again, numbered, numberSaid, wantsNumbers } from './numbers.ts';
 import { isTerminal, judge, overwrites, replaces, unsaves } from './safety.ts';
@@ -37,6 +39,8 @@ export interface Hooks {
   quiet?(): Promise<void>;
   /** Draws on the person's screen; left out where nothing can be drawn. */
   mark?(marks: Mark[]): void;
+  /** What Dive has done before, so it can do it again without the AI. */
+  memory?: Memory;
   /** Writes a number on everything that can be pressed. */
   numbers?(items: Numbered[]): void;
 }
@@ -243,12 +247,12 @@ export interface Head {
 }
 
 /** Starts on what was heard so far. If that turns out to be all of it, `dive` carries on from here. */
-export function headStart(task: string, screen: Screen, ask: Ask, { mark, care }: { mark: boolean; care?: Care }, signal: AbortSignal, past: readonly Turn[] = []): Head {
+export function headStart(task: string, screen: Screen, ask: Ask, { mark, care, memory }: { mark: boolean; care?: Care; memory?: Memory }, signal: AbortSignal, past: readonly Turn[] = []): Head {
   const numbers = wantsNumbers(task) || (past.at(-1)?.numbers !== undefined && numberSaid(task) !== undefined);
   const quick = (rows: Parameters<typeof instant>[1]) => (care === 'show' ? null : instant(task, rows));
   const look = elsewhere(quick([])) ? screen.glance(signal) : screen.look(signal);
   const first = look.then(async (seen) => {
-    if (numbers || quick(screen.rows())) return null;
+    if (numbers || quick(screen.rows()) || (care !== 'show' && memory?.get(task))) return null;
     const picture = await pictureFor(wantsPicture(task, seen), seen, screen, signal);
     return ask([...opening(task, past, screen.own.about, care), { role: 'user', content: show(seen, picture) }], toolbox(mark, care), signal);
   });
@@ -309,8 +313,11 @@ async function work(
   const before = past.map(({ asked, answer }) => `They asked: ${asked}\nThe answer was: ${answer}`).join('\n');
   const log: string[] = [];
   const opened = new Map<string, number>();
+  /** What to remember when this works out; nothing once a step cannot simply be done again. */
+  let learned: HabitStep[] | null = hooks.memory && learnable(task) ? [] : null;
   /** Takes in what the person just added; true when there was something. */
   const hear = (added: string[]) => {
+    if (added.length > 0) learned = null;
     for (const note of added) {
       messages.push({ role: 'user', content: `The person adds: ${note}` });
       log.push(`The person added: ${note}`);
@@ -336,6 +343,15 @@ async function work(
   }
   let quick = care === 'show' ? null : instant(task, screen.rows());
   const shown = past.at(-1)?.numbers;
+  // It did not do what they wanted, so it is thought through the next time.
+  const last = past.at(-1)?.asked;
+  if (last && /^(?:no\b|wrong|undo|not that|that(?:'s| is| was) (?:not|wrong))/i.test(task)) hooks.memory?.set(last);
+  const habit = !quick && care !== 'show' && learnable(task) ? hooks.memory?.get(task) : undefined;
+  if (habit) {
+    quick = habit.steps.map((step) => ({ saying: step.saying, actions: [], said: habit.said, habit: step }));
+    // Only kept when it works again to the end, however it stops before that.
+    hooks.memory?.set(task);
+  }
   const picked = shown && care !== 'show' ? numberSaid(task) : undefined;
   if (shown && picked !== undefined) {
     const was = shown.find(({ n }) => n === picked);
@@ -348,12 +364,14 @@ async function work(
     await hooks.quiet?.();
     if (hear(hooks.notes?.() ?? [])) break;
     signal?.throwIfAborted();
-    const { actions } = step;
+    const actions = step.habit ? recall(step.habit, look) : step.actions;
+    if (!actions) break;
     const opens = actions[0]?.do === 'open' ? actions[0].name : undefined;
     const app = look.window?.app ?? '';
     const verdict = judge(actions, app, (n) => screen.label(n), look.window?.title);
     const unsafe = verdict.kind === 'secret' || overwrites(actions, screen.rows(), (n) => screen.row(n), wrote);
     const anywhere = opens || actions.every((action) => action.do === 'folder');
+    if (step.habit && (replaces(actions, look.tree, (n) => screen.label(n)) || unsaves(actions, look.tree, (n) => screen.label(n)))) break;
     if (unsafe || (!anywhere && (isTerminal(app) || !look.window)) || isTerminal(step.gone ?? '')) break;
     if (verdict.kind === 'ask' || care === 'all') {
       const yes = verdict.kind === 'ask' ? await hooks.confirm(verdict.about, verdict.action) : await hooks.confirm(step.saying, actions[0]);
@@ -369,7 +387,7 @@ async function work(
     const result = await screen.act(actions, signal);
     look = result.look;
     hooks.event?.({ type: 'acted', report: result.report, actMs: Math.round(performance.now() - from) });
-    for (const action of actions) if (action.do === 'type') wrote.push(action.text);
+    for (const action of actions) if (action.do === 'type' || action.do === 'set') wrote.push(action.text);
     if (opens) opened.set(opens, 1);
     const unmoved = result.report === UNCHANGED && step.unseen;
     // Saving something new, for one, opens a window with a question in it.
@@ -377,9 +395,10 @@ async function work(
     const now = `${look.window?.app} ${look.window?.title}`.toLowerCase();
     // A web page has a title of its own; an app has to be the one that was asked for.
     const left = step.gone?.toLowerCase();
-    const there = left ? !look.windows.some((each) => `${each.app} ${each.title}`.toLowerCase().includes(left)) : !opens || /[/.]/.test(opens) || now.includes(opens.toLowerCase());
+    const there = step.habit ? asBefore(step.habit, look) : left ? !look.windows.some((each) => `${each.app} ${each.title}`.toLowerCase().includes(left)) : !opens || /[/.]/.test(opens) || now.includes(opens.toLowerCase());
     if ((result.report === 'Done.' || result.report === MADE || result.report === THERE || unmoved) && there && !more) {
       log.push(`${step.saying}: ${JSON.stringify(actions)} -> Done.`);
+      if (habit && index === habit.steps.length - 1) hooks.memory?.set(task, habit);
       if (index === (quick?.length ?? 0) - 1) return picked !== undefined ? number(true, step.said) : { ok: true, text: step.said, steps: 0 };
       continue;
     }
@@ -403,13 +422,18 @@ async function work(
   /** Screens seen after each step, to notice going round in circles. */
   const seen = new Map<string, number>();
 
+  if (acted) learned = null;
   const tools = toolbox(Boolean(hooks.mark), care);
   /** The outcome once the screen backs it up; until then, what to tell the model. */
   const finished = async (said: string, steps: number): Promise<Outcome | string> => {
     hooks.event?.({ type: 'checking', said });
     const check = await verify(task, before, log, said, look, screen, ask, signal);
     hooks.event?.({ type: 'checked', ...check });
-    if (check.finished) return { ok: true, text: said, steps };
+    if (check.finished) {
+      if (learned?.length && plainAnswer(task, said)) hooks.memory?.set(task, { steps: learned, said });
+      return { ok: true, text: said, steps };
+    }
+    learned = null;
     if (++rejections > MAX_REJECTIONS) return { ok: false, text: `I could not confirm this is done: ${check.missing}`, steps };
     log.push(`A check found this missing: ${check.missing}`);
     see = true;
@@ -442,6 +466,7 @@ async function work(
     const reply = (content: string) => messages.push({ role: 'tool', tool_call_id: call.id, content });
 
     if (call.function.name === 'give_up') return { ok: false, text: said, steps };
+    if (call.function.name !== 'act' && call.function.name !== 'done') learned = null;
     if (call.function.name === 'ask') {
       const got = await hooks.question(said);
       log.push(`Asked: ${said} Answer: ${got}`);
@@ -572,8 +597,12 @@ async function work(
     acted = true;
     const words = written(screen);
     for (const action of plan) if (action.do === 'set' || action.do === 'type') wrote.push(action.text);
+    const from = look;
     const result = await screen.act(plan, signal);
     look = result.look;
+    const step = learned && result.report === 'Done.' && !risky && !promised && !lost && !replaced && !unsaved ? learn(task, saying, plan, from, look) : null;
+    if (step) learned?.push(step);
+    else learned = null;
     // Trouble is easier to understand with eyes than from a list.
     see = result.stuck || plan.some((action) => action.do === 'see');
     hooks.event?.({ type: 'acted', report: result.report, actMs: Math.round(performance.now() - acting) });

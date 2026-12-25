@@ -70,6 +70,8 @@ export interface Settings {
   stay: boolean;
   /** Reads questions and results out loud. */
   speak: boolean;
+  /** Remembers how a task was done, so the next time needs no AI. */
+  learn: boolean;
   /** Apps Dive never looks at, with commas between them. */
   hidden: string;
   /** What Dive should always keep in mind. */
@@ -90,6 +92,7 @@ export const SETTINGS: Settings = {
   care: 'risky',
   stay: false,
   speak: false,
+  learn: true,
   hidden: '1Password, Bitwarden, KeePass, LastPass, Dashlane, Proton Pass, Keychain Access, Passwords',
   notes: '',
   shortcut: 'Control+Shift+Space',
