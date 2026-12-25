@@ -459,3 +459,17 @@ test('one yes is for one time: sending is not repeated because the screen says n
   expect(person.asked).toEqual(['Press "Send"', 'Press "Send" again']);
   expect(pc.ran()).toBe(2);
 });
+
+test('work asked for in an app is done there, even when the answer is known', async () => {
+  const model = script(['done', { text: '540', answered: true }], ['give_up', { text: 'x' }]);
+  await dive('work out 45 times 12 in the calculator', new Screen(fakeComputer().driver), model.ask, people());
+  expect(JSON.stringify(model.seen[1])).toContain('they named an app');
+});
+
+test('the check is told what an edit replaced', async () => {
+  const pc = fakeComputer();
+  pc.state.value = 'Helo';
+  const model = script(act({ do: 'set', n: 0, text: 'Hello' }), ['done', { text: 'Fixed.' }], yes);
+  await dive('fix the spelling', new Screen(pc.driver), model.ask, people());
+  expect(JSON.stringify(model.seen[2])).toContain('before, it said: Helo');
+});

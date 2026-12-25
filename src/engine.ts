@@ -392,6 +392,7 @@ async function work(
   let warned = false;
   /** Risky steps that already had their yes: one yes is for one time. */
   const agreed = new Map<string, number>();
+  let reminded = false;
   let repeated = { plan: '', times: 0 };
   /** Screens seen after each step, to notice going round in circles. */
   const seen = new Map<string, number>();
@@ -444,7 +445,12 @@ async function work(
     }
     if (call.function.name === 'done') {
       // An answer to a question changes nothing, so there is nothing on the screen to check it against.
-      if (said && !acted && (input.answered === true || care === 'show')) return { ok: true, text: said, steps };
+      if (said && !acted && care !== 'show' && !reminded && IN_AN_APP.test(task)) {
+        reminded = true;
+        reply('Not yet: they named an app, so do it there and let them see it.');
+        continue;
+      }
+      if (said && !acted && (care === 'show' || (input.answered === true && !reminded))) return { ok: true, text: said, steps };
       look = await screen.look(signal);
       const end = await finished(said, steps);
       if (typeof end === 'object') return end;
@@ -549,13 +555,18 @@ async function work(
     for (const action of plan) if (action.do === 'open') opened.set(action.name, (opened.get(action.name) ?? 0) + 1);
     const acting = performance.now();
     acted = true;
+    const words = written(screen);
     for (const action of plan) if (action.do === 'set' || action.do === 'type') wrote.push(action.text);
     const result = await screen.act(plan, signal);
     look = result.look;
     // Trouble is easier to understand with eyes than from a list.
     see = result.stuck || plan.some((action) => action.do === 'see');
     hooks.event?.({ type: 'acted', report: result.report, actMs: Math.round(performance.now() - acting) });
-    log.push(`${saying}: ${JSON.stringify(plan)} -> ${result.report}`);
+    // Only the newest screen is sent, so what an edit replaced would be forgotten, by the model and by the check.
+    const left = written(screen);
+    const was = words.filter((value) => !left.includes(value)).slice(0, 4);
+    const kept = was.length > 0 ? ` (before, it said: ${was.join(' | ')})` : '';
+    log.push(`${saying}: ${JSON.stringify(plan)}${kept} -> ${result.report}`);
     // A pop-up that comes back is a new window with the same words in it.
     const shown = `${look.window?.app}\n${look.window?.title}\n${look.tree}`;
     const times = (seen.get(shown) ?? 0) + 1;
@@ -574,8 +585,8 @@ async function work(
     if (closing && !result.stuck && result.report === 'Done.' && more.length === 0) {
       const end = await finished(closing, steps);
       if (typeof end === 'object') return end;
-      reply(`${result.report} ${end}`);
-    } else reply(result.report === UNCHANGED ? `${UNCHANGED} If it was already so, as after saving twice, that is fine: go on or call done.` : result.report);
+      reply(`${result.report}${kept} ${end}`);
+    } else reply(result.report === UNCHANGED ? `${UNCHANGED} If it was already so, as after saving twice, that is fine: go on or call done.` : result.report + kept);
     hear(more);
     // Waiting for something slow is not being stuck.
     if (!result.stuck || plan.every((action) => action.do === 'wait')) {
@@ -589,6 +600,8 @@ async function work(
   return { ok: false, text: 'I stopped because this was taking too many steps.', steps: MAX_STEPS };
 }
 
+/** Work that was asked for in a program, even when the answer is easy to know without it. */
+const IN_AN_APP = /\b(?:in|with|using|on) (?:the |my |a )?(?:calculator|notepad|word|excel|paint|textedit|numbers|terminal|spreadsheet)\b/i;
 /** Requests about how something looks or where it is. */
 const LOOKS = /\b(show me|how do i|where|teach|explain|colou?rs?|red|green|blue|yellow|orange|pictures?|photos?|images?|draw|paint|chart|graph|video|looks? like|can you see|do you see|screen|bold|font|bigger|smaller|left|right|top|bottom|circle|point)\b/i;
 /** With this many named things in the list, the list says what the picture would. */
@@ -629,6 +642,9 @@ function show(look: Look, picture?: Picture): Part[] {
       : []),
   ];
 }
+
+/** What is written in the fields and documents of the window. */
+const written = (screen: Screen) => screen.rows().flatMap(({ label }) => (/^(?:document|edit|text|entry|combo|ax\w*text)/i.test(label) && /value="((?:[^"\\]|\\.)+)"/.exec(label)?.[1]?.slice(0, 1500)) || []);
 
 function parse(json: string): Record<string, unknown> {
   try {
