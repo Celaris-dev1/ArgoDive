@@ -15,6 +15,7 @@ const APP = 'top.argoai.dive';
 const AI = 8765;
 const LINK = 41_000;
 const PAGES = 9334;
+const ANSWER_MS = 15_000;
 mkdirSync('shots', { recursive: true });
 
 async function adb(...args: string[]): Promise<string> {
@@ -51,9 +52,11 @@ async function page(part: string) {
     if (news.id) waiting.get(news.id)?.(news.result?.exceptionDetails ? undefined : news.result?.result?.value);
   });
   const send = (method: string, params: object) =>
-    new Promise<unknown>((resolve) => {
-      waiting.set(++last, resolve);
-      socket.send(JSON.stringify({ id: last, method, params }));
+    new Promise<unknown>((resolve, reject) => {
+      const id = ++last;
+      const late = setTimeout(() => reject(new Error(`The ${part} page did not answer: ${JSON.stringify(params).slice(0, 300)}`)), ANSWER_MS);
+      waiting.set(id, (value) => (clearTimeout(late), resolve(value)));
+      socket.send(JSON.stringify({ id, method, params }));
     });
   void send('Runtime.enable', {});
   const run = (expression: string) => send('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true, userGesture: true });
