@@ -67,6 +67,8 @@ const REAL_KEYS = { delivery_mode: 'foreground' };
 /** What the driver says when a Windows app, such as Notepad, takes neither quiet keys nor a direct text change. */
 const NO_QUIET_KEYS = /ignored by this target's input pipeline/;
 const NO_DIRECT_TEXT = /does not implement ValuePattern/;
+/** The driver rests after every letter, which a Mac does not need. */
+const TYPING = process.platform === 'darwin' ? { delay_ms: 0 } : {};
 const TEXT_AREA = /^(document|edit|text)\b/i;
 
 /** Windows lends a window the keyboard for one key in no time; elsewhere that takes most of a second each. */
@@ -543,7 +545,7 @@ export class Screen {
     await this.toFront(signal);
     await press([process.platform === 'darwin' ? 'cmd' : 'ctrl', 'a']);
     const text = String(step.args.value);
-    if (text) await this.call('type_text', { text, scope: 'desktop' }, signal);
+    if (text) await this.call('type_text', { text, scope: 'desktop', ...TYPING }, signal);
     else await press(['delete']);
     return true;
   }
@@ -587,7 +589,7 @@ export class Screen {
       case 'type':
         return {
           tool: 'type_text',
-          args: { text: action.text, ...(action.n !== undefined ? { element_token: this.token(action.n) } : REAL_KEYS) },
+          args: { text: action.text, ...TYPING, ...(action.n !== undefined ? { element_token: this.token(action.n) } : REAL_KEYS) },
         };
       case 'set':
         return { tool: 'set_value', args: { element_token: this.token(action.n), value: action.text } };
@@ -623,7 +625,7 @@ export class Screen {
     const mac = process.platform === 'darwin';
     const press = (...keys: string[]) =>
       keys.length > 1 ? this.call('hotkey', { keys, scope: 'desktop' }, signal) : this.call('press_key', { key: keys[0], scope: 'desktop' }, signal);
-    const type = (text: string) => this.call('type_text', { text, scope: 'desktop' }, signal);
+    const type = (text: string) => this.call('type_text', { text, scope: 'desktop', ...TYPING }, signal);
     const open = new Set((await this.windows(signal)).map(({ id }) => id));
     const wait = async <T>(find: () => Promise<T | undefined>, ms = SAVE_WAIT_MS): Promise<T | undefined> => {
       for (const until = Date.now() + ms; ; ) {

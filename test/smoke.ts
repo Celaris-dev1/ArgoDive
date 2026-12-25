@@ -66,7 +66,7 @@ try {
     ({ report, look } = await timed('back', () => screen.act([{ do: 'window', title: 'Notepad' }])));
   } else {
     ({ report, look } = await timed('menu', () =>
-      screen.act([{ do: 'menu', path: ['Edit', 'Select All'] }, { do: 'type', text: 'Typed over it' }]),
+      screen.act([{ do: 'menu', path: ['Edit', 'Select All'] }, { do: 'type', text: 'Typed over it, and every letter of it arrives, 1234567890' }]),
     ));
   }
   console.log(report, describe(look));
@@ -88,7 +88,7 @@ try {
   ({ report, look } = await timed('save', () => screen.act([{ do: 'save', path: `~/Desktop/${name}` }])));
   console.log(report, describe(look));
   const kept = await readFile(file, 'utf8').catch(() => '');
-  if (report !== SAVED || !kept.includes(process.platform === 'win32' ? 'Replaced twice' : 'Typed over it')) {
+  if (report !== SAVED || !kept.includes(process.platform === 'win32' ? 'Replaced twice' : 'Typed over it, and every letter of it arrives, 1234567890')) {
     failed ||= `The document was not saved: ${report} ${kept.slice(0, 80)}`;
     await screen.act([{ do: 'keys', keys: 'escape' }]);
   }
