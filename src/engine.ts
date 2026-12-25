@@ -103,13 +103,13 @@ ${process.platform === 'darwin' ? MAC : WINDOWS}
 - The conversation so far comes first. A new request may lean on it: work out what "it", "that", "the other one" or a bare question means from there before anything else.
 - When you already know the answer, or the conversation or the screen holds it, call done at once with answered true. Do not open anything just to answer; when they ask about a window and none is open, say that. But when they name an app to use, do it in that app.
 - Call done only when the newest screen shows the result. If the person asked for information, put the answer in text.
-- Be quick: plan the whole request and put as much of it as you can in one act call, such as every field of a form, or writing and then saving with a shortcut. When that call completes the request and you need nothing from the screen for the answer, always put the closing words in finish. It is checked for you.`;
+- Be quick: plan the whole request and put as much of it as you can in one act call, such as every field of a form, or opening an app, typing and saving. When that call completes the request and you need nothing from the screen for the answer, always put the closing words in finish. It is checked for you.`;
 
 const ACT: Tool = {
   type: 'function',
   function: {
     name: 'act',
-    description: 'Do one or more things on the screen, in order. open, window, screen and wait must come last.',
+    description: 'Do one or more things on the screen, in order. After open, window or screen the numbers are new, so only type without n, keys and save can follow in the same call: open an app, type and save go together.',
     parameters: {
       type: 'object',
       properties: {
@@ -125,9 +125,9 @@ const ACT: Tool = {
             properties: {
               do: {
                 type: 'string',
-                enum: ['click', 'type', 'set', 'keys', 'menu', 'scroll', 'open', 'window', 'folder', 'screen', 'see', 'wait'],
+                enum: ['click', 'type', 'set', 'keys', 'menu', 'scroll', 'open', 'window', 'folder', 'save', 'screen', 'see', 'wait'],
                 description:
-                  'type: add text where the cursor is, or in n. set: replace all text in n; for fields, not for documents that already hold text. keys: press keys such as enter or ctrl+l. menu: run an item of the menu bar by its path. open: start an app or a web address. window: switch to an open window by title. folder: make a new folder in Desktop, Documents or Downloads. screen: show the whole screen. see: get a picture of this window.',
+                  'type: add text where the cursor is, or in n. set: replace all text in n; for fields, not for documents that already hold text. keys: press keys such as enter or ctrl+l. menu: run an item of the menu bar by its path. open: start an app or a web address. window: switch to an open window by title. folder: make a new folder in Desktop, Documents or Downloads. save: save a new document under its whole path; it handles the save window. screen: show the whole screen. see: get a picture of this window.',
               },
               n: { type: 'integer', description: 'Number of the target.' },
               x: { type: 'number' },
@@ -139,7 +139,7 @@ const ACT: Tool = {
               path: { type: 'array', items: { type: 'string' }, description: 'For menu, such as ["File", "Save As..."].' },
               direction: { type: 'string', enum: ['up', 'down', 'left', 'right'] },
               amount: { type: 'integer' },
-              name: { type: 'string', description: 'For open: app name or web address. For folder: its whole path.' },
+              name: { type: 'string', description: 'For open: app name or web address. For folder and save: the whole path.' },
               title: { type: 'string', description: 'For window.' },
               ms: { type: 'integer', description: 'For wait.' },
             },
@@ -710,9 +710,10 @@ export function toAction(value: unknown): Action | null {
       const title = v.title ?? v.name;
       return typeof title === 'string' && title.trim() ? { do: 'window', title } : null;
     }
-    case 'folder': {
+    case 'folder':
+    case 'save': {
       const path = v.name ?? v.text ?? v.path;
-      return typeof path === 'string' && path.trim() ? { do: 'folder', path: path.trim() } : null;
+      return typeof path === 'string' && path.trim() ? { do: v.do, path: path.trim() } : null;
     }
     case 'screen':
     case 'see':

@@ -1,14 +1,14 @@
 /** The desktop app: a small bar at the bottom of the screen and a see-through layer for drawing. */
 import { app, BrowserWindow, desktopCapturer, globalShortcut, ipcMain, Menu, nativeImage, nativeTheme, net, screen as displays, session as web, shell, systemPreferences, Tray, utilityProcess } from 'electron';
 import type { BrowserWindowConstructorOptions, UtilityProcess } from 'electron';
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
 import { startDriver } from '../src/driver.ts';
 import type { Driver } from '../src/driver.ts';
 import { dive, headStart } from '../src/engine.ts';
 import type { Head } from '../src/engine.ts';
-import { makeFolder, rightPath } from '../src/folders.ts';
+import { keeping } from '../src/folders.ts';
 import { ensureDriver } from '../src/install.ts';
 import { complete } from '../src/instant.ts';
 import { connect, noAI } from '../src/model.ts';
@@ -209,7 +209,8 @@ export async function start() {
     if (on) globalShortcut.register('Escape', () => session.escape());
   }
 
-  const view = (driver: Driver) => new Screen(driver, undefined, { pid: process.pid, aside, lighten, about: settings.notes ? `${folders}\nThe person asked you to always keep this in mind: ${settings.notes}` : folders, isPrivate, rightPath: (text) => rightPath(text, at, existsSync), makeFolder: (path) => makeFolder(path, places, app.getPath('home')) });
+  const kept = keeping({ desktop: app.getPath('desktop'), documents: app.getPath('documents'), downloads: app.getPath('downloads') }, app.getPath('home'));
+  const view = (driver: Driver) => new Screen(driver, undefined, { pid: process.pid, aside, lighten, isPrivate, ...kept, about: settings.notes ? `${kept.about}\nThe person asked you to always keep this in mind: ${settings.notes}` : kept.about });
   const isPrivate = (name: string) => {
     const app = name.toLowerCase();
     return settings.hidden.toLowerCase().split(',').some((each) => each.trim() !== '' && app.includes(each.trim()));
@@ -229,10 +230,6 @@ export async function start() {
     const { ai } = settings;
     if (ai.from !== 'none') web.defaultSession.preconnect({ url: ai.from === 'own' ? ai.baseUrl : GATEWAY, numSockets: 2 });
   }
-  /** Without the person's name in it: Windows fills that in itself. */
-  const at = (name: 'desktop' | 'documents' | 'downloads') => app.getPath(name).replace(app.getPath('home'), process.platform === 'win32' ? '%USERPROFILE%' : '~');
-  const places = { desktop: app.getPath('desktop'), documents: app.getPath('documents'), downloads: app.getPath('downloads') };
-  const folders = `The person's folders: Desktop is ${at('desktop')}, Documents is ${at('documents')}, Downloads is ${at('downloads')}. When saving or opening a file, put the whole path in the file name box, and press enter.`;
   /** What was begun while the person was still finishing the sentence. */
   let head: (Head & { stop: AbortController; at: number }) | null = null;
   let current: Screen | null = null;

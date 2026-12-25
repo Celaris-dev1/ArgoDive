@@ -1,6 +1,8 @@
 /** Looks at one window at a time: its picture plus the numbered list of everything that can be used. */
+import { stat } from 'node:fs/promises';
+import { basename, dirname } from 'node:path';
 import { DriverError, resultText } from './driver.ts';
-import { MADE } from './folders.ts';
+import { MADE, SAVED } from './folders.ts';
 import { isTerminal } from './safety.ts';
 import type { Driver, DriverResult } from './driver.ts';
 
@@ -54,6 +56,8 @@ export type Action =
   | { do: 'open'; name: string }
   | { do: 'window'; title: string }
   | { do: 'folder'; path: string }
+  /** Saves a new document as this file, in one go. */
+  | { do: 'save'; path: string }
   | { do: 'screen' }
   | { do: 'see' }
   | { do: 'wait'; ms?: number };
@@ -83,6 +87,8 @@ const MAX_PICTURE_SIDE = 1280;
 const SETTLE_MS = 350;
 const OPEN_WAIT_MS = 8_000;
 const DRAW_WAIT_MS = 3_000;
+/** How long the save window gets to come up, and the file to be written. */
+const SAVE_WAIT_MS = 2_500;
 const PAGE_WAIT_MS = 6_000;
 const LINK = /^https?:\/\//i;
 /** An address said or written without its beginning. */
@@ -132,7 +138,7 @@ export class Screen {
     private readonly driver: Driver,
     /** Windows Dive must not use, such as the terminal it was started from. */
     private hidden: ReadonlySet<number> = new Set(),
-    readonly own: { /** What the model should always know: where the person keeps things, and what they asked to be kept in mind. */ about?: string; /** Apps Dive never looks at. */ isPrivate?: (app: string) => boolean; /** Corrects a guessed path. */ rightPath?: (text: string) => string; makeFolder?: (path: string) => Promise<string>; pid?: number; lighten?: Lighten; aside?: <T>(look: () => Promise<T>) => Promise<T> } = {},
+    readonly own: { /** What the model should always know: where the person keeps things, and what they asked to be kept in mind. */ about?: string; /** Apps Dive never looks at. */ isPrivate?: (app: string) => boolean; /** Corrects a guessed path. */ rightPath?: (text: string) => string; makeFolder?: (path: string) => Promise<string>; /** The real path behind one such as `~/Desktop/plan.txt`. */ whole?: (path: string) => string; pid?: number; lighten?: Lighten; aside?: <T>(look: () => Promise<T>) => Promise<T> } = {},
   ) {}
 
   private async call(tool: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<DriverResult> {
@@ -306,7 +312,7 @@ export class Screen {
   async act(actions: readonly Action[], signal?: AbortSignal): Promise<{ report: string; look: Look; stuck: boolean }> {
     const before = this.last ?? (await this.look(signal));
     // How it looked before, for things that change without a word changing. It is ready long before the model has answered.
-    if (actions.some((action) => !['open', 'folder', 'screen', 'see', 'wait'].includes(action.do))) await this.see(signal);
+    if (actions.some((action) => !['open', 'folder', 'save', 'screen', 'see', 'wait'].includes(action.do))) await this.see(signal);
     const known = new Set(before.windows.map((w) => w.id));
     const notes: string[] = [];
     let steps: Step[] = [];
@@ -367,6 +373,11 @@ export class Screen {
           notes.push(await this.own.makeFolder(action.path));
           continue;
         }
+        if (action.do === 'save') {
+          await flush();
+          if (!stopped) notes.push(await this.save(action.path, signal));
+          continue;
+        }
         if (action.do === 'menu') {
           await flush();
           if (!stopped) await this.menu(action.path, signal);
@@ -405,7 +416,8 @@ export class Screen {
       if (!stopped && rest.length > 0 && rest.every((each) => needsNoLook(each) || (action.do === 'window' && CLOSE.test(each.do === 'keys' ? each.keys.replace(/\s/g, '') : '')))) {
         const now = await this.look(signal);
         const ready = action.do === 'open' ? await this.drawn(now, LINK.test(link(action.name)), signal) : now;
-        if (ready.window && !isTerminal(ready.window.app)) continue;
+        // Apps can open with an older document in them, and that one must not be saved over.
+        if (ready.window && !isTerminal(ready.window.app) && !(rest.some((each) => each.do === 'save') && this.holdsText())) continue;
       }
       if (rest.length > 0) notes.push('The actions after that were not run; look first.');
       break;
@@ -460,7 +472,7 @@ export class Screen {
       }
     }
     // A folder is made without anything having to show it.
-    if (notes.includes(MADE)) still = false;
+    if (notes.includes(MADE) || notes.includes(SAVED)) still = false;
     if (still) notes.push('Nothing changed on the screen.');
     return { report: notes.filter(Boolean).join(' ') || 'Done.', look, stuck: still || stopped };
   }
@@ -557,7 +569,7 @@ export class Screen {
     return `${this.snapshot}:${n}`;
   }
 
-  private step(action: Exclude<Action, { do: 'folder' | 'menu' | 'open' | 'window' | 'screen' | 'see' | 'wait' }>): Step {
+  private step(action: Exclude<Action, { do: 'folder' | 'save' | 'menu' | 'open' | 'window' | 'screen' | 'see' | 'wait' }>): Step {
     switch (action.do) {
       case 'click': {
         const at =
@@ -595,6 +607,65 @@ export class Screen {
           },
         };
     }
+  }
+
+  private holdsText(): boolean {
+    return this.rows().some(({ label, height }) => (/^document\b/i.test(label) || (height >= 80 && /^(?:edit|text|ax ?text)/i.test(label))) && /value="[^"]*\S[^"]*"/.test(label));
+  }
+
+  /** The save window works the same in every app, so no model has to find its way through it. */
+  private async save(path: string, signal?: AbortSignal): Promise<string> {
+    if (!this.current || this.whole) throw new DriverError('Switch to the window of the document first.');
+    const document = this.current;
+    const target = this.own.whole?.(path) ?? path;
+    const written = () => stat(target).then(({ mtimeMs }) => mtimeMs, () => 0);
+    const before = await written();
+    const mac = process.platform === 'darwin';
+    const press = (...keys: string[]) =>
+      keys.length > 1 ? this.call('hotkey', { keys, scope: 'desktop' }, signal) : this.call('press_key', { key: keys[0], scope: 'desktop' }, signal);
+    const type = (text: string) => this.call('type_text', { text, scope: 'desktop' }, signal);
+    const open = new Set((await this.windows(signal)).map(({ id }) => id));
+    const wait = async <T>(find: () => Promise<T | undefined>, ms = SAVE_WAIT_MS): Promise<T | undefined> => {
+      for (const until = Date.now() + ms; ; ) {
+        const found = await find();
+        if (found || Date.now() > until) return found;
+        await sleep(60, signal);
+      }
+    };
+    await this.toFront(signal);
+    await press(mac ? 'cmd' : 'ctrl', 's');
+    // On a Mac it slides out of the document's own window.
+    const box = await wait(async () => {
+      const found = (await this.windows(signal)).find(({ id }) => !open.has(id));
+      return found ?? (mac && /\bsave as\b|axsheet/i.test((await this.look(signal)).tree) ? document : undefined);
+    });
+    if (!box) return (await written()) > before ? SAVED : 'No save window came up. The document may already have a place, and was saved there.';
+    // It is on the screen a moment before it takes any keys.
+    await sleep(150, signal);
+    if (box !== document) {
+      this.use(box);
+      await this.toFront(signal);
+    }
+    if (mac) {
+      await type(basename(target));
+      await press('cmd', 'shift', 'g');
+      await sleep(SETTLE_MS, signal);
+      await type(dirname(target));
+      await press('return');
+      await sleep(SETTLE_MS, signal);
+    } else {
+      await press('ctrl', 'a');
+      await type(target);
+      await sleep(150, signal);
+    }
+    const enter = mac ? 'return' : 'enter';
+    await press(enter);
+    const done = async () => (await written()) > before || undefined;
+    // The first one may only have taken the name from a list of suggestions. A question about an older file is left alone.
+    if (!(await wait(done, 500)) && !mac && (await this.windows(signal))[0]?.id === box.id) await press(enter);
+    if (!(await wait(done))) throw new DriverError('The file is not there yet. See what the save window says.');
+    this.use(document);
+    return SAVED;
   }
 
   private async menu(path: string[], signal?: AbortSignal): Promise<void> {
@@ -669,7 +740,7 @@ const link = (name: string) => (BARE_LINK.test(name) ? `https://${name}` : name)
 /** Whether an action is as right in a window that has just come up as in the one before. */
 function needsNoLook(action: Action): boolean {
   if (action.do === 'keys') return !LOSES.test(action.keys.replace(/\s/g, ''));
-  return (action.do === 'type' && action.n === undefined) || action.do === 'wait' || action.do === 'see';
+  return (action.do === 'type' && action.n === undefined) || action.do === 'wait' || action.do === 'see' || action.do === 'save';
 }
 
 /** Some apps show their picture but do not say what is in it. */

@@ -6,6 +6,7 @@ import { createInterface } from 'node:readline';
 import { startDriver } from './driver.ts';
 import { dive } from './engine.ts';
 import type { Hooks, Turn } from './engine.ts';
+import { keeping } from './folders.ts';
 import { ensureDriver } from './install.ts';
 import { serve } from './mcp.ts';
 import { connect, noAI } from './model.ts';
@@ -57,7 +58,7 @@ try {
     let past: Turn[] = [];
     const server = serve(async (job, hooks, signal) => {
       const [driver, think] = await ready;
-      const outcome = await dive(job, new Screen(driver), think, hooks, signal, past);
+      const outcome = await dive(job, new Screen(driver, undefined, keeping()), think, hooks, signal, past);
       past = [...past, { asked: job, did: '', answer: outcome.text }].slice(-6);
       return outcome;
     }, (line) => process.stdout.write(`${line}\n`));
@@ -71,7 +72,7 @@ try {
     code = 0;
   } else {
     const [driver, think] = await ready;
-    const screen = new Screen(driver);
+    const screen = new Screen(driver, undefined, keeping());
     if (process.stdin.isTTY) await screen.hideFront(stop.signal);
     const outcome = await dive(
       task,

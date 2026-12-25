@@ -19,6 +19,9 @@ export type Verdict = { kind: 'ok' } | { kind: 'ask'; about: string; action: Act
 const CHAT = /\b(whatsapp|messenger|slack|discord|telegram|signal|microsoft teams|messages)\b/i;
 const SENDS = /^(?:ctrl|control|cmd)\+(?:enter|return)$/i;
 
+/** Folders for documents. A file anywhere else may be a setting, or a program that starts by itself. */
+const THEIRS = /(?:^|[\\/])(?:desktop|documents|downloads)[\\/]/i;
+
 export function judge(actions: readonly Action[], app: string, label: (n: number | undefined) => string, title = ''): Verdict {
   const chat = CHAT.test(app) || CHAT.test(title);
   for (const action of actions) {
@@ -32,6 +35,7 @@ export function judge(actions: readonly Action[], app: string, label: (n: number
       const keys = action.keys.replace(/\s/g, '');
       if (SENDS.test(keys) || (chat && /^(?:enter|return)$/i.test(keys))) return { kind: 'ask', about: `Press ${action.keys}, which can send what is written`, action };
     }
+    if (action.do === 'save' && (!THEIRS.test(action.path) || /(?:^|[\\/])\.\.?(?:[\\/]|$)/.test(action.path))) return { kind: 'ask', about: `Save it as ${action.path}`, action };
     if (action.do === 'type' && TERMINAL.test(app)) return { kind: 'ask', about: `Type in ${app}: ${action.text}`, action };
   }
   return { kind: 'ok' };

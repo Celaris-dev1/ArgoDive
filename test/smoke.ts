@@ -1,9 +1,10 @@
 /** Uses a real text editor on this computer through the real driver. The moves are fixed, so no model is needed. */
-import { mkdtemp } from 'node:fs/promises';
-import { tmpdir } from 'node:os';
+import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
+import { homedir, tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { resultText, startDriver } from '../src/driver.ts';
 import type { Driver } from '../src/driver.ts';
+import { keeping, SAVED } from '../src/folders.ts';
 import { ensureDriver } from '../src/install.ts';
 import { Screen } from '../src/screen.ts';
 import type { Look } from '../src/screen.ts';
@@ -39,7 +40,7 @@ const driver: Driver = {
 };
 let failed = '';
 try {
-  const screen = new Screen(driver);
+  const screen = new Screen(driver, undefined, keeping());
   if (mac) console.log('permissions', JSON.stringify((await real.call('check_permissions')).structuredContent));
   console.log('windows', (await screen.windows()).map((w) => `${w.title} (${w.app})`));
   await timed('first look', () => screen.look());
@@ -80,6 +81,18 @@ try {
     console.log(report, describe(look));
     if (!look.tree.includes('Replaced twice') || look.tree.includes('once')) failed ||= 'The shortcut did not work.';
   }
+  // A new document gets its place in one go, whatever the save window looks like here.
+  const name = `Argo Dive ${Date.now()}.${mac ? 'rtf' : 'txt'}`;
+  const file = join(homedir(), 'Desktop', name);
+  await mkdir(join(homedir(), 'Desktop'), { recursive: true });
+  ({ report, look } = await timed('save', () => screen.act([{ do: 'save', path: `~/Desktop/${name}` }])));
+  console.log(report, describe(look));
+  const kept = await readFile(file, 'utf8').catch(() => '');
+  if (report !== SAVED || !kept.includes(process.platform === 'win32' ? 'Replaced twice' : 'Typed over it')) {
+    failed ||= `The document was not saved: ${report} ${kept.slice(0, 80)}`;
+    await screen.act([{ do: 'keys', keys: 'escape' }]);
+  }
+  await rm(file, { force: true });
   if (process.platform === 'win32') {
     const site = Bun.serve({ port: 0, fetch: () => new Response('<title>Dive test page</title><h1>A page made for Dive</h1>', { headers: { 'content-type': 'text/html' } }) });
     ({ report, look } = await timed('browser', () => screen.act([{ do: 'open', name: `http://127.0.0.1:${site.port}/` }])));

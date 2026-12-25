@@ -1,4 +1,8 @@
 import { describe, expect, test } from 'bun:test';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { SAVED } from '../src/folders.ts';
 import { dive, headStart, toAction } from '../src/engine.ts';
 import type { Ask, Message } from '../src/model.ts';
 import { judge, overwrites, replaces, unsaves } from '../src/safety.ts';
@@ -480,4 +484,31 @@ test('work an app offers to bring back is not thrown away without a yes', () => 
   expect(unsaves([{ do: 'click', n: 0 }], tree, label)).toBe(true);
   expect(unsaves([{ do: 'click', n: 1 }], tree, label)).toBe(false);
   expect(unsaves([{ do: 'click', n: 0 }], 'Do you want to open the page?', label)).toBe(false);
+});
+
+test('a new document is saved in one go, and only counts when the file is there', async () => {
+  const folder = await mkdtemp(join(tmpdir(), 'dive-save-'));
+  const pc = fakeComputer();
+  const typed: string[] = [];
+  const driver = {
+    ...pc.driver,
+    async call(tool: string, args: Record<string, unknown> = {}) {
+      if (tool === 'hotkey' && /^(?:ctrl|cmd),s$/.test(String(args.keys))) pc.state.extraWindow = true;
+      else if (tool === 'type_text') typed.push(String(args.text));
+      else if (tool === 'press_key' && /enter|return/.test(String(args.key))) await writeFile(join(folder, 'plan.txt'), pc.state.value);
+      else return pc.driver.call(tool, args);
+      return {};
+    },
+  };
+  const screen = new Screen(driver, undefined, { whole: (path) => join(folder, path) });
+  await screen.look();
+  expect((await screen.act([{ do: 'save', path: 'plan.txt' }])).report).toBe(SAVED);
+  expect(typed.join('')).toContain('plan.txt');
+  await rm(folder, { recursive: true });
+});
+
+test('a file is only put among the documents without asking', () => {
+  const save = (path: string) => judge([{ do: 'save', path }], 'Notepad', () => '').kind;
+  expect(['~/Desktop/plan.txt', '%USERPROFILE%\\Documents\\a.txt', 'Desktop/plan.txt'].map(save)).toEqual(['ok', 'ok', 'ok']);
+  expect(['~/.bashrc', 'C:\\Windows\\a.txt', '~/Desktop/../.profile'].map(save)).toEqual(['ask', 'ask', 'ask']);
 });

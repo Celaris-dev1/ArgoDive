@@ -1,9 +1,38 @@
-/** Makes a folder where the person keeps their things, without clicking through a file manager. It never replaces anything. */
+/** Where the person keeps their things: said to the model without their name in it, and made real again here. */
+import { existsSync } from 'node:fs';
 import { mkdir } from 'node:fs/promises';
+import { homedir } from 'node:os';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { DriverError } from './driver.ts';
 
 export type Places = Record<'desktop' | 'documents' | 'downloads', string>;
+
+const HOME = process.platform === 'win32' ? '%USERPROFILE%' : '~';
+
+/** What Dive needs to know to save, open and make things in the right place. */
+export function keeping(places?: Places, home = homedir()) {
+  const real = places ?? { desktop: join(home, 'Desktop'), documents: join(home, 'Documents'), downloads: join(home, 'Downloads') };
+  const at = (place: keyof Places) => real[place].replace(home, HOME);
+  return {
+    about: `The person's folders: Desktop is ${at('desktop')}, Documents is ${at('documents')}, Downloads is ${at('downloads')}. To save a new document, use save with its whole path instead of clicking through the save window. To open a file, put the whole path in the file name box, and press enter.`,
+    rightPath: (text: string) => rightPath(text, at, existsSync),
+    makeFolder: (path: string) => makeFolder(path, real, home),
+    whole: (path: string) => wholePath(rightPath(path.trim(), at, existsSync), real, home),
+  };
+}
+
+/** `~/Desktop/plan.txt`, or `Desktop/plan.txt`, as the computer knows it. */
+export function wholePath(path: string, places: Places, home: string): string {
+  const [first = '', ...rest] = path.split(/[\\/]+/);
+  const start = first.toLowerCase();
+  if (/^(?:%userprofile%|~)$/.test(start)) {
+    // The desktop may live somewhere else than in the home folder, such as in OneDrive.
+    const next = (rest[0] ?? '').toLowerCase();
+    return next in places ? join(places[next as keyof Places], ...rest.slice(1)) : join(home, ...rest);
+  }
+  if (start in places) return join(places[start as keyof Places], ...rest);
+  return isAbsolute(path) ? path : join(places.documents, path);
+}
 
 /** A path the model guessed, such as `C:\\Users\\Someone\\Desktop\\plan.txt`, put where that folder really is. */
 export function rightPath(text: string, at: (place: keyof Places) => string, exists: (path: string) => boolean): string {
@@ -39,3 +68,4 @@ export async function makeFolder(path: string, places: Places, home: string): Pr
 }
 
 export const MADE = 'The folder is made; the computer confirmed it.';
+export const SAVED = 'Saved; the computer confirmed the file is there.';
