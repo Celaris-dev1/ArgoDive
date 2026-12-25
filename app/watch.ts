@@ -6,8 +6,8 @@ import type { Rect, Watch } from '../src/screen.ts';
 import type { Clock } from './sight.ts';
 
 const START_MS = 5_000;
-/** Windows puts a picture together and hands it on one screen refresh after the other, and only then says when it was. */
-const WINDOWS_HID_MS = 32;
+/** Windows and Macs put a picture together and hand it on one screen refresh after the other, and only then say when it was. */
+const HID_MS = 32;
 
 /** `place` turns the driver's pixels into the ones windows are laid out in. */
 export function watcher(here: string, place: (at: Rect) => Rect): Watch {
@@ -26,7 +26,6 @@ export function watcher(here: string, place: (at: Rect) => Rect): Watch {
     });
     const page = new BrowserWindow({ show: false, webPreferences: { preload: join(here, 'preload.cjs'), session: own, backgroundThrottling: false } });
     const { webContents } = page;
-    if (process.env.DIVE_DEBUG) webContents.on('console-message', ({ message }) => console.log(message));
     let count = 0;
     let end: (error?: unknown) => void = () => {};
     const over = new Promise<void>((resolve, reject) => (end = (error) => (error === undefined ? resolve() : reject(error as Error))));
@@ -64,7 +63,7 @@ export function watcher(here: string, place: (at: Rect) => Rect): Watch {
     try {
       await page.loadFile(join(here, 'page.html'), { hash: 'sight' });
       const part = ({ x, y, w, h }: Rect) => ({ x: (x - bounds.x) / bounds.width, y: (y - bounds.y) / bounds.height, w: w / bounds.width, h: h / bounds.height });
-      const clock: Clock = { ran: Number(process.hrtime.bigint()) / 1e6, at: performance.timeOrigin + performance.now(), hid: process.platform === 'win32' ? WINDOWS_HID_MS : 0 };
+      const clock: Clock = { ran: Number(process.hrtime.bigint()) / 1e6, at: performance.timeOrigin + performance.now(), hid: process.platform === 'linux' ? 0 : HID_MS };
       const watched = [part(spot), clock, ...(within ? [part(place(within))] : [])].map((each) => JSON.stringify(each)).join();
       // Asking for the screen has to look like a click to the page.
       webContents.executeJavaScript(`watchSpot(${watched})`, true).catch(() => end(new DriverError('The screen cannot be watched on this computer.')));
