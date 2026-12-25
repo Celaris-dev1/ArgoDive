@@ -69,6 +69,8 @@ const NO_QUIET_KEYS = /ignored by this target's input pipeline/;
 const NO_DIRECT_TEXT = /does not implement ValuePattern/;
 /** The driver rests after every letter, which a Mac does not need. */
 const TYPING = process.platform === 'darwin' ? { delay_ms: 0 } : {};
+/** Whose the windows for opening and saving are on a Mac. */
+const PANELS = 'Open and Save Panel Service';
 const TEXT_AREA = /^(document|edit|text)\b/i;
 
 /** Windows lends a window the keyboard for one key in no time; elsewhere that takes most of a second each. */
@@ -164,7 +166,7 @@ export class Screen {
     const open = (rows as Record<string, unknown>[]).filter((row) => Number(row.layer ?? 0) === 0 && !this.hidden.has(Number(row.window_id)) && Number(row.pid) !== this.own.pid);
     this.covered = String(open.find((row) => isPrivate(row) && row.is_on_screen !== false && !isAway(row.bounds))?.app_name ?? '');
     return open
-      .filter((row) => !isPrivate(row))
+      .filter((row) => !isPrivate(row) && !(row.app_name === PANELS && row.is_on_screen === false))
       .sort(
         (a, b) =>
           Number(isAway(a.bounds)) - Number(isAway(b.bounds)) ||
@@ -440,7 +442,8 @@ export class Screen {
       notes.push('The whole screen could not be shown.');
       return this.look(signal);
     });
-    const opened = main(look.windows, known);
+    // A Mac keeps its save window in the list after it has closed.
+    const opened = notes.includes(SAVED) ? undefined : main(look.windows, known);
     // Next to an app that was just opened, a smaller new window is only a pop-up of it.
     const beside = opened && this.current && !known.has(this.current.id) && opened.area <= this.current.area;
     if (opened && !beside && opened.id !== this.current?.id) {

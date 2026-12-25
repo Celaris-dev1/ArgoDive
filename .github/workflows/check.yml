@@ -38,7 +38,7 @@ jobs:
         run: bun test/smoke.ts
       - name: See what costs the time
         if: runner.os != 'Linux'
-        run: bun test/looks.ts ${{ runner.os == 'macOS' && 'TextEdit Untitled' || 'Notepad' }}
+        run: bun test/looks.ts ${{ runner.os == 'macOS' && 'TextEdit' || 'Notepad' }}
       - uses: actions/upload-artifact@v4
         if: always() && runner.os != 'Linux'
         with:

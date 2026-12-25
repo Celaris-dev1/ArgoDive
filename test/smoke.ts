@@ -87,6 +87,8 @@ try {
   await mkdir(join(homedir(), 'Desktop'), { recursive: true });
   ({ report, look } = await timed('save', () => screen.act([{ do: 'save', path: `~/Desktop/${name}` }])));
   console.log(report, describe(look));
+  if (mac) console.log('windows after saving', JSON.stringify((await real.call('list_windows')).structuredContent?.windows));
+  if (!look.window?.title.includes('Argo Dive')) failed ||= 'After saving, the document was not the window in use.';
   const kept = await readFile(file, 'utf8').catch(() => '');
   if (report !== SAVED || !kept.includes(process.platform === 'win32' ? 'Replaced twice' : 'Typed over it, and every letter of it arrives, 1234567890')) {
     failed ||= `The document was not saved: ${report} ${kept.slice(0, 80)}`;
