@@ -38,6 +38,7 @@ export function judge(actions: readonly Action[], app: string, label: (n: number
     // Nobody looks before each press, so only keys that cannot send, delete or run something go without asking.
     if (action.do === 'react' && action.keys && (chat || TERMINAL.test(app) || !/^(?:[a-z0-9]|space|tab|esc(?:ape)?|f5|(?:arrow)?(?:up|down|left|right)|page ?(?:up|down))$/i.test(action.keys)))
       return { kind: 'ask', about: `Press ${action.keys} each time it changes`, action };
+    if (action.do === 'follow' && action.clicks > 0) return { kind: 'ask', about: 'Click it each time, wherever it goes', action };
     if (action.do === 'save' && (!THEIRS.test(action.path) || /(?:^|[\\/])\.\.?(?:[\\/]|$)/.test(action.path))) return { kind: 'ask', about: `Save it as ${action.path}`, action };
     if (action.do === 'type' && TERMINAL.test(app)) return { kind: 'ask', about: `Type in ${app}: ${action.text}`, action };
   }

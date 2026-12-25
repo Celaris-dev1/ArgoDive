@@ -1,6 +1,8 @@
 /** Looks at one window at a time: its picture plus the numbered list of everything that can be used. */
+import { execFile } from 'node:child_process';
 import { stat } from 'node:fs/promises';
 import { basename, dirname } from 'node:path';
+import { promisify } from 'node:util';
 import { DriverError, resultText } from './driver.ts';
 import { MADE, SAVED } from './folders.ts';
 import { isTerminal } from './safety.ts';
@@ -46,8 +48,11 @@ export interface Look {
   picture?: Picture;
 }
 
-/** Follows a spot of the screen live, and says how often `react` was called for it. */
-export type Watch = (at: Rect, react: () => Promise<unknown>, until: { times: number; ms: number }, signal?: AbortSignal) => Promise<number>;
+/**
+ * Follows a spot of the screen live, and says how often it changed; `react` is called each time.
+ * With `within`, it follows the thing at that spot instead: `react` gets every place it moves to, in parts of the screen, until it says true.
+ */
+export type Watch = (at: Rect, react: (to?: { x: number; y: number }) => Promise<unknown>, until: { times: number; ms: number; within?: Rect }, signal?: AbortSignal) => Promise<number>;
 
 export type Action =
   | { do: 'click'; n?: number; x?: number; y?: number; button?: 'left' | 'right'; count?: number }
@@ -63,6 +68,8 @@ export type Action =
   | { do: 'save'; path: string }
   /** Presses keys the moment a spot changes, far quicker than looking again would be. */
   | { do: 'react'; n?: number; x?: number; y?: number; w?: number; h?: number; keys?: string; times: number; seconds: number }
+  /** Keeps the pointer on something that moves, and clicks it when `clicks` is not 0. */
+  | { do: 'follow'; n?: number; x?: number; y?: number; w?: number; h?: number; along?: 'x' | 'y'; clicks: number; seconds: number }
   | { do: 'screen' }
   | { do: 'see' }
   | { do: 'wait'; ms?: number };
@@ -98,9 +105,11 @@ const FRONT_WAIT_MS = 600;
 const OPEN_WAIT_MS = 8_000;
 const DRAW_WAIT_MS = 3_000;
 /** How long the save window gets to come up, and the file to be written. */
+/** A click needs a moment to do something before it is worth another one. */
+const CLICK_AGAIN_MS = 120;
 const SAVE_WAIT_MS = 2_500;
 const PAGE_WAIT_MS = 6_000;
-const LINK = /^(?:https?|file):\/\//i;
+const LINK = /^https?:\/\//i;
 /** An address said or written without its beginning. */
 const BARE_LINK = /^(?:[\w-]+\.)+(?:com|org|net|edu|gov|io|dev|ai|app|co|me|info|tv|ng|uk|in|ke|gh|za|de|fr|eu|top)(?:\/\S*)?$/i;
 const BROWSER = /\b(edge|chrome|chromium|firefox|brave|opera|vivaldi|safari)\b/i;
@@ -135,21 +144,22 @@ export class Screen {
   private whole = false;
   private snapshot = '';
   private last: Look | null = null;
-  /** Programs that ignored quiet input; their windows are brought to the front from then on. */
-  private readonly needsFront = new Set<number>();
   /** Where the numbered things are on the screen, and how the picture maps onto it. */
   private frames = new Map<number, Rect>();
   private view: (Rect & { scale: number }) | null = null;
   private seeing: { look: Look; done: Promise<void> } | null = null;
   /** An app the person keeps private is showing. */
   private covered = '';
+  private readonly needsFront: Set<string>;
 
   constructor(
     private readonly driver: Driver,
     /** Windows Dive must not use, such as the terminal it was started from. */
     private hidden: ReadonlySet<number> = new Set(),
-    readonly own: { /** What the model should always know: where the person keeps things, and what they asked to be kept in mind. */ about?: string; /** Apps Dive never looks at. */ isPrivate?: (app: string) => boolean; /** Corrects a guessed path. */ rightPath?: (text: string) => string; makeFolder?: (path: string) => Promise<string>; watch?: Watch; /** The real path behind one such as `~/Desktop/plan.txt`. */ whole?: (path: string) => string; pid?: number; lighten?: Lighten; aside?: <T>(look: () => Promise<T>) => Promise<T> } = {},
-  ) {}
+    readonly own: { /** Programs that ignored quiet input; their windows are brought to the front from then on. */ needsFront?: Set<string>; /** What the model should always know: where the person keeps things, and what they asked to be kept in mind. */ about?: string; /** Apps Dive never looks at. */ isPrivate?: (app: string) => boolean; /** Corrects a guessed path. */ rightPath?: (text: string) => string; makeFolder?: (path: string) => Promise<string>; watch?: Watch; /** The real path behind one such as `~/Desktop/plan.txt`. */ whole?: (path: string) => string; pid?: number; lighten?: Lighten; aside?: <T>(look: () => Promise<T>) => Promise<T> } = {},
+  ) {
+    this.needsFront = own.needsFront ?? new Set();
+  }
 
   private async call(tool: string, args: Record<string, unknown>, signal?: AbortSignal): Promise<DriverResult> {
     const result = await this.driver.call(tool, args, signal);
@@ -324,7 +334,7 @@ export class Screen {
   async act(actions: readonly Action[], signal?: AbortSignal): Promise<{ report: string; look: Look; stuck: boolean }> {
     const before = this.last ?? (await this.look(signal));
     // How it looked before, for things that change without a word changing. It is ready long before the model has answered.
-    if (actions.some((action) => !['open', 'folder', 'save', 'react', 'screen', 'see', 'wait'].includes(action.do))) await this.see(signal);
+    if (actions.some((action) => !['open', 'folder', 'save', 'react', 'follow', 'screen', 'see', 'wait'].includes(action.do))) await this.see(signal);
     const known = new Set(before.windows.map((w) => w.id));
     const notes: string[] = [];
     let steps: Step[] = [];
@@ -407,9 +417,9 @@ export class Screen {
             there = actions.length === 1;
             continue;
           }
-        } else if (action.do === 'react') {
+        } else if (action.do === 'react' || action.do === 'follow') {
           await flush();
-          if (!stopped) notes.push(await this.react(action, signal));
+          if (!stopped) notes.push(await (action.do === 'react' ? this.react(action, signal) : this.follow(action, signal)));
         } else if (action.do === 'screen') {
           await flush();
           if (!stopped) await this.showWhole(signal);
@@ -473,8 +483,8 @@ export class Screen {
       look = await this.look(signal);
       still = await this.same(before, look, signal);
     }
-    if (still && !stopped && sent.length > 0 && this.current && !this.needsFront.has(this.current.pid)) {
-      this.needsFront.add(this.current.pid);
+    if (still && !stopped && sent.length > 0 && this.current && !this.needsFront.has(this.current.app)) {
+      this.needsFront.add(this.current.app);
       // Typing that left no trace never arrived, so it is safe to send again. A click may have worked unseen.
       if (sent.every((step) => step.tool === 'type_text')) {
         await this.run(sent.map((step) => this.renew(step)), signal);
@@ -488,7 +498,7 @@ export class Screen {
       }
     }
     // These say themselves how they went; the screen may well look as it did before.
-    if (notes.includes(MADE) || notes.includes(SAVED) || actions.some((action) => action.do === 'react')) still = false;
+    if (notes.includes(MADE) || notes.includes(SAVED) || actions.some((action) => action.do === 'react' || action.do === 'follow')) still = false;
     if (still) notes.push('Nothing changed on the screen.');
     return { report: notes.filter(Boolean).join(' ') || 'Done.', look, stuck: still || stopped };
   }
@@ -529,7 +539,7 @@ export class Screen {
         pid: this.current.pid,
         window_id: this.popup ?? this.current.id,
         steps,
-        ...(this.needsFront.has(this.current.pid) ? { delivery_mode: 'foreground' } : { foreground_fallback: true }),
+        ...(this.needsFront.has(this.current.app) ? { delivery_mode: 'foreground' } : { foreground_fallback: true }),
       },
       signal,
     );
@@ -589,7 +599,7 @@ export class Screen {
     return `${this.snapshot}:${n}`;
   }
 
-  private step(action: Exclude<Action, { do: 'folder' | 'save' | 'react' | 'menu' | 'open' | 'window' | 'screen' | 'see' | 'wait' }>): Step {
+  private step(action: Exclude<Action, { do: 'folder' | 'save' | 'react' | 'follow' | 'menu' | 'open' | 'window' | 'screen' | 'see' | 'wait' }>): Step {
     switch (action.do) {
       case 'click': {
         const at =
@@ -641,6 +651,44 @@ export class Screen {
     };
     const count = await this.own.watch(at, press, { times: action.times, ms: action.seconds * 1000 }, signal);
     return `It changed ${count} of ${action.times} times${keys.length > 0 ? `; ${action.keys} was pressed at once each time` : ''}.`;
+  }
+
+  private async follow(action: Extract<Action, { do: 'follow' }>, signal?: AbortSignal): Promise<string> {
+    if (!this.own.watch) throw new DriverError('Following only works in the app.');
+    const at = this.place(action);
+    if (!at || at.w < 2 || at.h < 2 || !this.view) throw new DriverError('That spot is not known. Use see first, then give x, y, w and h of the thing.');
+    // Never outside the window that was looked at.
+    const within = this.whole ? { ...this.view, h: this.view.h || (this.last?.picture?.height ?? 0) * this.view.scale } : this.view;
+    if (!this.whole) await this.toFront(signal);
+    // The driver counts in the pixels of its own picture of the whole screen.
+    const { structuredContent: full } = await this.call('get_desktop_state', { max_image_dimension: 0 }, signal);
+    const [width, height] = [Number(full?.screenshot_width ?? full?.screen_width), Number(full?.screenshot_height ?? full?.screen_height)];
+    if (!(width > 0 && height > 0)) throw new DriverError('The size of the screen is not known.');
+    let clicks = 0;
+    let clicked = 0;
+    let hit = { x: Number.NEGATIVE_INFINITY, y: 0 };
+    let line: number | undefined;
+    const go = async (to = { x: 0, y: 0 }) => {
+      const spot = { x: Math.round(to.x * width), y: Math.round(to.y * height) };
+      if (action.along) {
+        line ??= action.along === 'x' ? spot.y : spot.x;
+        spot[action.along === 'x' ? 'y' : 'x'] = line;
+      }
+      // One that has jumped away was hit; the same one gets a moment to do something first.
+      const away = Math.hypot(spot.x - hit.x, spot.y - hit.y) > Math.max(at.w, at.h) * 1.5;
+      if (action.clicks > 0 && (away || Date.now() - clicked > CLICK_AGAIN_MS)) {
+        clicked = Date.now();
+        hit = spot;
+        clicks += 1;
+        await this.call('click', { ...spot, scope: 'desktop' }, signal);
+        return clicks >= action.clicks;
+      }
+      await this.call('move_cursor', { ...spot, scope: 'desktop' }, signal);
+      return false;
+    };
+    const seen = await this.own.watch(at, go, { times: Number.POSITIVE_INFINITY, ms: action.seconds * 1000, within }, signal);
+    if (seen === 0) return 'It was not seen again after the start.';
+    return `Followed it${action.clicks > 0 ? ` and clicked it ${clicks} times` : ''}.`;
   }
 
   private holdsText(): boolean {
@@ -746,7 +794,9 @@ export class Screen {
     // The driver can keep waiting after the window is already there, so watch for it ourselves meanwhile.
     let launched: DriverResult | undefined;
     let broke: unknown;
-    this.driver.call('launch_app', web ? { urls: [name] } : { name }, signal).then(
+    // The driver cannot open an address on a Mac without knowing the browser; the Mac itself knows the person's own.
+    const launch = web && process.platform === 'darwin' ? promisify(execFile)('/usr/bin/open', [name]).then((): DriverResult => ({}), () => ({ isError: true })) : this.driver.call('launch_app', web ? { urls: [name] } : { name }, signal);
+    launch.then(
       (result) => (launched = result),
       (error: unknown) => (broke = error),
     );

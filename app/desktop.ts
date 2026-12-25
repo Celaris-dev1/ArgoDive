@@ -224,7 +224,8 @@ export async function start() {
   const remembered = () => (settings.learn ? habits : undefined);
   const watch = watcher(here, toLayout);
   const kept = keeping({ desktop: app.getPath('desktop'), documents: app.getPath('documents'), downloads: app.getPath('downloads') }, app.getPath('home'));
-  const view = (driver: Driver) => new Screen(driver, undefined, { pid: process.pid, aside, lighten, isPrivate, ...kept, watch: (...what) => aside(() => watch(...what)), about: settings.notes ? `${kept.about}\nThe person asked you to always keep this in mind: ${settings.notes}` : kept.about });
+  const needsFront = new Set<string>();
+  const view = (driver: Driver) => new Screen(driver, undefined, { needsFront, pid: process.pid, aside, lighten, isPrivate, ...kept, watch: (...what) => aside(() => watch(...what)), about: settings.notes ? `${kept.about}\nThe person asked you to always keep this in mind: ${settings.notes}` : kept.about });
   const isPrivate = (name: string) => {
     const app = name.toLowerCase();
     return settings.hidden.toLowerCase().split(',').some((each) => each.trim() !== '' && app.includes(each.trim()));

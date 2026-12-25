@@ -129,9 +129,9 @@ const ACT: Tool = {
             properties: {
               do: {
                 type: 'string',
-                enum: ['click', 'type', 'set', 'keys', 'menu', 'scroll', 'open', 'window', 'folder', 'save', 'react', 'screen', 'see', 'wait'],
+                enum: ['click', 'type', 'set', 'keys', 'menu', 'scroll', 'open', 'window', 'folder', 'save', 'react', 'follow', 'screen', 'see', 'wait'],
                 description:
-                  'type: add text where the cursor is, or in n. set: replace all text in n; for fields, not for documents that already hold text. keys: press keys such as enter or ctrl+l. menu: run an item of the menu bar by its path. open: start an app or a web address. window: switch to an open window by title. folder: make a new folder in Desktop, Documents or Downloads. save: save a new document under its whole path; it handles the save window. react: watch n (or x, y, w, h) live and press keys the instant it looks different, times over, for at most seconds; without keys it only waits for the change. Use it when timing matters, such as in a game, or to wait for something to finish. screen: show the whole screen. see: get a picture of this window.',
+                  'type: add text where the cursor is, or in n. set: replace all text in n; for fields, not for documents that already hold text. keys: press keys such as enter or ctrl+l. menu: run an item of the menu bar by its path. open: start an app or a web address. window: switch to an open window by title. folder: make a new folder in Desktop, Documents or Downloads. save: save a new document under its whole path; it handles the save window. react: watch n (or x, y, w, h) live and press keys the instant it looks different, times over, for at most seconds; without keys it only waits for the change. Use it when timing matters, such as in a game, or to wait for something to finish. follow: keep the pointer on the moving thing at x, y, w, h (a tight box around it), or on others that look the same; clicks also clicks it that often; along keeps the pointer on one line, as for a paddle. screen: show the whole screen. see: get a picture of this window.',
               },
               n: { type: 'integer', description: 'Number of the target.' },
               x: { type: 'number' },
@@ -146,10 +146,12 @@ const ACT: Tool = {
               name: { type: 'string', description: 'For open: app name or web address. For folder and save: the whole path.' },
               title: { type: 'string', description: 'For window.' },
               ms: { type: 'integer', description: 'For wait.' },
-              w: { type: 'number', description: 'For react.' },
-              h: { type: 'number', description: 'For react.' },
+              w: { type: 'number', description: 'For react and follow.' },
+              h: { type: 'number', description: 'For react and follow.' },
               times: { type: 'integer', description: 'For react: 1 when left out.' },
-              seconds: { type: 'integer', description: 'For react: 30 when left out.' },
+              seconds: { type: 'integer', description: 'For react and follow: 30 when left out.' },
+              along: { type: 'string', enum: ['x', 'y'], description: 'For follow.' },
+              clicks: { type: 'integer', description: 'For follow: none when left out.' },
             },
             required: ['do'],
           },
@@ -515,7 +517,7 @@ async function work(
       continue;
     }
     let plan = (actions as Action[]).map((action) => ((action.do === 'set' || action.do === 'type') && screen.own.rightPath ? { ...action, text: screen.own.rightPath(action.text) } : action));
-    if (!(wanted && look.picture) && plan.some((action) => (action.do === 'click' || action.do === 'react') && action.n === undefined)) {
+    if (!(wanted && look.picture) && plan.some((action) => (action.do === 'click' || action.do === 'react' || action.do === 'follow') && action.n === undefined)) {
       see = true;
       reply('Not run: x and y need a picture. Here it is.');
       continue;
@@ -770,6 +772,12 @@ export function toAction(value: unknown): Action | null {
       const keys = typeof v.keys === 'string' && v.keys.trim() ? { keys: v.keys.trim() } : {};
       const most = (key: string, usual: number, limit: number) => Math.min(Math.max(Math.trunc(num(key) ?? usual), 1), limit);
       return { do: 'react', ...('n' in n ? n : { x, y, ...(w && h ? { w, h } : {}) }), ...keys, times: most('times', 1, 1000), seconds: most('seconds', 30, 600) };
+    }
+    case 'follow': {
+      const [x, y, w, h] = [num('x'), num('y'), num('w'), num('h')];
+      if (!('n' in n) && !(x !== undefined && y !== undefined && w && h)) return null;
+      const most = (key: string, usual: number, limit: number) => Math.min(Math.max(Math.trunc(num(key) ?? usual), 0), limit);
+      return { do: 'follow', ...('n' in n ? n : { x, y, w, h }), ...(v.along === 'x' || v.along === 'y' ? { along: v.along } : {}), clicks: most('clicks', 0, 1000), seconds: Math.max(most('seconds', 30, 600), 1) };
     }
     case 'screen':
     case 'see':

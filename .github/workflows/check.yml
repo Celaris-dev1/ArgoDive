@@ -40,12 +40,16 @@ jobs:
         if: runner.os != 'Linux'
         run: bun test/looks.ts ${{ runner.os == 'macOS' && 'TextEdit' || 'Notepad' }}
       - name: See how quickly it reacts
-        if: runner.os != 'Linux'
+        if: runner.os != 'Linux' && !cancelled()
         shell: bash
         run: |
           node node_modules/electron/install.js
           bun app/build.ts --test
           node -e "const r=require('child_process').spawnSync(require('electron'),['build/react.js'],{stdio:'inherit',timeout:120000});process.exit(r.status??1)"
+      - name: Let it play
+        if: runner.os != 'Linux' && !cancelled()
+        shell: bash
+        run: node -e "const r=require('child_process').spawnSync(require('electron'),['build/play.js'],{stdio:'inherit',timeout:150000,env:{...process.env,DIVE_DEBUG:'1'}});process.exit(r.status??1)"
       - uses: actions/upload-artifact@v4
         if: always() && runner.os != 'Linux'
         with:

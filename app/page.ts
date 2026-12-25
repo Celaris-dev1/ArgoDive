@@ -1,7 +1,7 @@
 import { mountBar } from './bar.ts';
 import { mountOverlay } from './overlay.ts';
 import { mountSettings } from './settings.ts';
-import { watch } from './sight.ts';
+import { follow, watch } from './sight.ts';
 import type { BarBridge, Drawing, SettingsBridge, Watched, WelcomeBridge } from './state.ts';
 import { mountWelcome } from './welcome.ts';
 
@@ -14,11 +14,11 @@ const { dive } = window as unknown as {
     grab(on: boolean): void;
     onDraw(listener: (drawing: Drawing) => void): void;
     ready(): void;
-    sight: { started(): void; seen(): void };
+    sight: { started(): void; seen(spot?: { x: number; y: number }): void };
   };
 };
 if (location.hash === '#overlay') dive.onDraw(mountOverlay(document.body, dive.grab).draw);
-else if (location.hash === '#sight') Object.assign(window, { watchSpot: (spot: Watched) => watch(spot, dive.sight.started, dive.sight.seen) });
+else if (location.hash === '#sight') Object.assign(window, { watchSpot: (spot: Watched, within?: Watched) => (within ? follow(spot, within, dive.sight.started, dive.sight.seen) : watch(spot, dive.sight.started, () => dive.sight.seen())) });
 else if (location.hash === '#settings') void mountSettings(document.body, dive.settings, dive.mac);
 else if (location.hash === '#welcome') void mountWelcome(document.body, dive.welcome, dive.mac);
 else mountBar(document.body, { bridge: dive.bar });

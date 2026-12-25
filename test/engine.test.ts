@@ -558,3 +558,31 @@ test('only harmless keys are pressed over and over without asking', () => {
   expect([press('y', 'Terminal'), press('a', 'WhatsApp')]).toEqual(['ask', 'ask']);
   expect(judge([{ do: 'react', n: 1, times: 1, seconds: 5 }], 'Notes', () => '').kind).toBe('ok');
 });
+
+test('following keeps the pointer on the thing, and clicks again as soon as it is somewhere else', async () => {
+  const pc = fakeComputer();
+  const driver: typeof pc.driver = {
+    ...pc.driver,
+    call: async (tool, args) => (tool === 'get_desktop_state' ? { structuredContent: { screenshot_width: 1000, screenshot_height: 500 } } : pc.driver.call(tool, args)),
+  };
+  const asked: unknown[] = [];
+  const screen = new Screen(driver, undefined, {
+    watch: async (at, go, until) => {
+      asked.push(at, until);
+      const over: unknown[] = [];
+      for (const x of [0.1, 0.1, 0.5]) over.push(await go({ x, y: 0.5 }));
+      asked.push(over);
+      return 3;
+    },
+  });
+  await screen.look();
+  await screen.see();
+  const follow = toAction({ do: 'follow', x: 10, y: 20, w: 8, h: 8, clicks: 2, seconds: 5 }) as Action;
+  const { report } = await screen.act([follow]);
+  expect(asked).toEqual([{ x: 10, y: 20, w: 8, h: 8 }, { times: Number.POSITIVE_INFINITY, ms: 5000, within: { x: 0, y: 0, w: 100, h: 80, scale: 1 } }, [false, false, true]]);
+  expect(pc.calls.filter(({ tool }) => tool === 'click' || tool === 'move_cursor').map(({ tool, args }) => [tool, args.x])).toEqual([['click', 100], ['move_cursor', 100], ['click', 500]]);
+  expect(report).toBe('Followed it and clicked it 2 times.');
+  // Nobody sees where it goes, so clicking along needs a yes, and a spot without a size is nothing to follow.
+  expect([judge([follow], 'Game', () => '').kind, judge([{ ...follow, clicks: 0 } as Action], 'Game', () => '').kind]).toEqual(['ask', 'ok']);
+  expect(toAction({ do: 'follow', x: 10, y: 20 })).toBeNull();
+});

@@ -8,11 +8,13 @@ const START_MS = 5_000;
 
 /** `place` turns the driver's pixels into the ones windows are laid out in. */
 export function watcher(here: string, place: (at: Rect) => Rect): Watch {
-  return async (at, react, { times, ms }, signal) => {
+  return async (at, react, { times, ms, within }, signal) => {
     signal?.throwIfAborted();
     const spot = place(at);
     const display = displays.getDisplayMatching({ x: Math.round(spot.x), y: Math.round(spot.y), width: Math.max(Math.round(spot.w), 1), height: Math.max(Math.round(spot.h), 1) });
     const { bounds } = display;
+    // The pointer can only be sent to the main one.
+    if (within && display.id !== displays.getPrimaryDisplay().id) throw new DriverError('Following only works on the main screen.');
     const own = session.fromPartition('sight');
     own.setPermissionRequestHandler((_, permission, answer) => answer(permission === 'display-capture'));
     own.setDisplayMediaRequestHandler((_, answer) => {
@@ -32,9 +34,24 @@ export function watcher(here: string, place: (at: Rect) => Rect): Watch {
       clearTimeout(timer);
       timer = setTimeout(() => end(), ms);
     };
-    const seen = (event: Electron.IpcMainEvent) => {
+    // Following only ever needs the newest place, so one is done before the next is looked at.
+    let busy = false;
+    let newest: { x: number; y: number } | null = null;
+    const go = () => {
+      const spot = newest;
+      newest = null;
+      if (!spot || signal?.aborted) return void (busy = false);
+      busy = true;
+      react(spot).then((over) => (over === true ? end() : go()), end);
+    };
+    const seen = (event: Electron.IpcMainEvent, spot?: { x: number; y: number }) => {
       if (event.sender !== webContents || count >= times || signal?.aborted) return;
       count += 1;
+      if (spot) {
+        newest = spot;
+        if (!busy) go();
+        return;
+      }
       const last = count >= times;
       react().then(() => last && end(), end);
     };
@@ -44,9 +61,10 @@ export function watcher(here: string, place: (at: Rect) => Rect): Watch {
     signal?.addEventListener('abort', abort, { once: true });
     try {
       await page.loadFile(join(here, 'page.html'), { hash: 'sight' });
-      const watched = { x: (spot.x - bounds.x) / bounds.width, y: (spot.y - bounds.y) / bounds.height, w: spot.w / bounds.width, h: spot.h / bounds.height };
+      const part = ({ x, y, w, h }: Rect) => ({ x: (x - bounds.x) / bounds.width, y: (y - bounds.y) / bounds.height, w: w / bounds.width, h: h / bounds.height });
+      const watched = [spot, ...(within ? [place(within)] : [])].map((each) => JSON.stringify(part(each))).join();
       // Asking for the screen has to look like a click to the page.
-      webContents.executeJavaScript(`watchSpot(${JSON.stringify(watched)})`, true).catch(() => end(new DriverError('The screen cannot be watched on this computer.')));
+      webContents.executeJavaScript(`watchSpot(${watched})`, true).catch(() => end(new DriverError('The screen cannot be watched on this computer.')));
       await over;
       return count;
     } finally {

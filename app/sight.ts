@@ -1,5 +1,6 @@
 /** Watches one spot of the screen as it moves. Runs in a hidden page, because that is where the live picture comes in. */
 import type { Watched } from './state.ts';
+import { SIDE as THING, Tracker } from './track.ts';
 
 /** The spot is compared this small: enough to see a change, and quick to read. */
 const SIDE = 12;
@@ -12,28 +13,79 @@ declare const MediaStreamTrackProcessor: new (from: { track: MediaStreamTrack; m
 
 /** Calls `seen` when the spot stops looking the way it did at first, and again each time after it has gone back. */
 export async function watch({ x, y, w, h }: Watched, started: () => void, seen: () => void) {
-  const stream = await navigator.mediaDevices.getDisplayMedia({ video: { frameRate: { ideal: 60, max: 60 } }, audio: false });
-  const [track] = stream.getVideoTracks();
-  if (!track) throw new Error('The screen cannot be watched.');
-  const reader = new MediaStreamTrackProcessor({ track, maxBufferSize: 1 }).readable.getReader();
   const small = new OffscreenCanvas(SIDE, SIDE).getContext('2d', { willReadFrequently: true, alpha: false }) as OffscreenCanvasRenderingContext2D;
   let first: Uint8ClampedArray | undefined;
   let changed = false;
-  for (;;) {
-    const { value: frame, done } = await reader.read();
-    if (done) return;
+  await live((frame) => {
     const { displayWidth, displayHeight } = frame;
     small.drawImage(frame, x * displayWidth, y * displayHeight, Math.max(w * displayWidth, 1), Math.max(h * displayHeight, 1), 0, 0, SIDE, SIDE);
-    frame.close();
     const now = small.getImageData(0, 0, SIDE, SIDE).data;
     if (!first) {
       first = now;
-      started();
-      continue;
+      return started();
     }
     const was = changed;
     changed = differs(first, now);
     if (changed && !was) seen();
+  });
+}
+
+/** How long it takes until the pointer is where it was sent, so moving things are led by this much. */
+const LEAD_MS = 30;
+const STILL_MS = 50;
+/** A wider picture than this costs more time than it gives back. */
+const WIDEST = 480;
+
+/** Says where the thing is in every new picture, in parts of the screen, as long as it can be seen `within` this part of it. */
+export async function follow(thing: Watched, within: Watched, started: () => void, seen: (spot: { x: number; y: number }) => void) {
+  let small: OffscreenCanvasRenderingContext2D | undefined;
+  let tracker: Tracker | undefined;
+  let latest: ImageData | undefined;
+  let looked = 0;
+  const tell = () => {
+    looked = performance.now();
+    const spot = latest && tracker?.find(latest, looked, LEAD_MS);
+    if (!latest || !spot) return;
+    const inside = (part: number) => Math.min(Math.max(part, 0), 1);
+    seen({ x: within.x + inside(spot.x / latest.width) * within.w, y: within.y + inside(spot.y / latest.height) * within.h });
+  };
+  // A screen that stands still sends no pictures, and then the thing is still where it was.
+  setInterval(() => performance.now() - looked > STILL_MS && tell(), STILL_MS);
+  await live((frame) => {
+    const { displayWidth, displayHeight } = frame;
+    const area = { x: within.x * displayWidth, y: within.y * displayHeight, w: within.w * displayWidth, h: within.h * displayHeight };
+    small ??= (() => {
+      const scale = Math.min(1, WIDEST / area.w, Math.max(THING / Math.max(thing.w * displayWidth, thing.h * displayHeight), 0.1));
+      return new OffscreenCanvas(Math.max(Math.round(area.w * scale), 1), Math.max(Math.round(area.h * scale), 1)).getContext('2d', { willReadFrequently: true, alpha: false }) as OffscreenCanvasRenderingContext2D;
+    })();
+    const { width, height } = small.canvas;
+    small.drawImage(frame, area.x, area.y, area.w, area.h, 0, 0, width, height);
+    latest = small.getImageData(0, 0, width, height);
+    if (!tracker) {
+      tracker = new Tracker(latest, {
+        x: ((thing.x - within.x) / within.w) * width,
+        y: ((thing.y - within.y) / within.h) * height,
+        w: (thing.w / within.w) * width,
+        h: (thing.h / within.h) * height,
+      });
+      started();
+    }
+    tell();
+  });
+}
+
+/** Every new picture of the screen, the newest one only. The pointer is left out, because it would cover what it points at. */
+async function live(look: (frame: VideoFrame) => void) {
+  const video = { frameRate: { ideal: 60, max: 60 }, cursor: 'never' } as MediaTrackConstraints;
+  const stream = await navigator.mediaDevices.getDisplayMedia({ video, audio: false });
+  const [track] = stream.getVideoTracks();
+  if (!track) throw new Error('The screen cannot be watched.');
+  const reader = new MediaStreamTrackProcessor({ track, maxBufferSize: 1 }).readable.getReader();
+  for (;;) {
+    const { value: frame, done } = await reader.read();
+    if (done) return;
+    look(frame);
+    frame.close();
   }
 }
 
