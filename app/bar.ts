@@ -134,7 +134,11 @@ export function mountBar(host: HTMLElement, { bridge, mic: openMic = startMic, v
     const area = ({ x, y, width, height }: DOMRect) => bridge.area({ x: x - 32, y: y - 32, w: width + 64, h: height + 64 });
     const [left, top] = [Math.min(from.left, to.left), Math.min(from.top, to.top)];
     area(new DOMRect(left, top, Math.max(from.right, to.right) - left, Math.max(from.bottom, to.bottom) - top));
-    shrink = setTimeout(() => area(head.getBoundingClientRect()), 480);
+    const timer = (shrink = setTimeout(async () => {
+      // A slow machine may still be moving it.
+      await Promise.allSettled(document.getAnimations().flatMap((each) => (each instanceof CSSTransition ? [each.finished] : [])));
+      if (shrink === timer) area(head.getBoundingClientRect());
+    }, 480));
   }
 
   const mood = (s: BarState): Mood => {

@@ -54,5 +54,7 @@ jobs:
         if: always() && runner.os != 'Linux'
         with:
           name: whole-screen-${{ runner.os }}
-          path: whole-screen.png
+          path: |
+            whole-screen.png
+            shots/
           if-no-files-found: ignore

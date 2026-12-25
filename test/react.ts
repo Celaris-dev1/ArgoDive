@@ -7,7 +7,7 @@ import { startDriver } from '../src/driver.ts';
 import { hands } from '../src/hands.ts';
 import { ensureDriver } from '../src/install.ts';
 import { Screen } from '../src/screen.ts';
-import { comeForward } from './bar.ts';
+import { comeForward, shoot } from './bar.ts';
 
 const TIMES = 30;
 /** Quicker than most people, with room for a slow test machine. */
@@ -40,6 +40,7 @@ async function run(): Promise<string> {
     let over = false;
     void done.finally(() => (over = true)).catch(() => {});
     await sleep(2500);
+    if (process.platform === 'darwin') await shoot('react');
     // Not in step with anything, so it cannot be guessed.
     for (let i = 0; i < TIMES && !over; i++) {
       target.webContents.send('go');

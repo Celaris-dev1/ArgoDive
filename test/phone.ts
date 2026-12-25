@@ -153,7 +153,7 @@ async function useThePhone() {
   await shoot('eyes');
   // The first time it listens, Android gets what it needs to do so by itself.
   console.log('speech:', (await bar.ask('listen')) ?? 'there');
-  await sleep(2_000);
+  await sleep(6_000);
   await bar.ask('unlisten');
 
   const opened = await want(bar, 'open settings');
@@ -198,6 +198,7 @@ async function useThePhone() {
   check('asks before it sends', about.mode === 'confirm' && /Send "Hello" to Ada\?/.test(about.text), about);
   await sleep(1_500);
   await shoot('asks');
+  await fits(bar, 'a question');
   const before = await front();
   await bar.click('.no');
   await until('it leaves that', async () => ['done', 'failed'].includes(await bar.mode()));
@@ -208,15 +209,27 @@ async function useThePhone() {
   await sayIt(bar);
 }
 
+/** Where the bar's window is. */
+async function room() {
+  const [left = 0, top = 0, right = 0, bottom = 0] = /Argo Dive, frame=\[Rect\((\d+), (\d+) - (\d+), (\d+)\)\]/.exec(await shell('dumpsys window windows'))?.slice(1).map(Number) ?? [];
+  if (right === 0) throw new Error('The bar is not on the screen.');
+  return { left, top, right, bottom };
+}
+/** Nothing of the bar may be cut off. */
+async function fits(bar: Page, what: string) {
+  const { left, top, right, bottom } = await room();
+  const head = (await bar.run(`(() => { const { left, top, right, bottom } = document.querySelector('.head').getBoundingClientRect(); return { w: (Math.min(right, innerWidth) - Math.max(left, 0)) * devicePixelRatio, h: (Math.min(bottom, innerHeight) - Math.max(top, 0)) * devicePixelRatio }; })()`)) as { w: number; h: number };
+  check(`there is room for ${what}`, right - left >= head.w && bottom - top >= head.h, [left, top, right, bottom, head]);
+}
+
 /** Presses the eyes with a finger while another app is in front, and says something out loud. */
 async function sayIt(bar: Page) {
   await shell('input keyevent HOME');
   await sleep(1_500);
   await shoot('eyes-again');
+  await fits(bar, 'the eyes');
   await bar.run(`(() => { const usual = window.fromAndroid; window.heard = []; window.loudest = 0; window.fromAndroid = (news) => { if (news.event === 'level') loudest = Math.max(loudest, news.value); else if (news.event) heard.push(news); usual(news); }; })()`);
-  const at = /Argo Dive, frame=\[Rect\((\d+), (\d+) - (\d+), (\d+)\)\]/.exec(await shell('dumpsys window windows'))?.slice(1).map(Number);
-  if (!at) throw new Error('The eyes are not on the screen.');
-  const [left = 0, top = 0, right = 0, bottom = 0] = at;
+  const { left, top, right, bottom } = await room();
   await shell(`input tap ${Math.round((left + right) / 2)} ${Math.round((top + bottom) / 2)}`);
   await until('a finger on the eyes makes it listen', async () => !['rest', undefined].includes(await bar.mode()));
   let done = false;
@@ -231,7 +244,7 @@ async function sayIt(bar: Page) {
 
 /** Puts a voice into the microphone of the virtual phone, through the door its maker left for that. */
 async function speak(words: string) {
-  await Bun.spawn(['espeak-ng', '-s', '140', '-w', 'said.wav', words]).exited;
+  await Bun.spawn(['pico2wave', '-l', 'en-US', '-w', 'said.wav', words]).exited;
   const wav = Buffer.from(await Bun.file('said.wav').arrayBuffer());
   const rate = wav.readUInt32LE(24);
   // Some silence before and after it, as there always is.

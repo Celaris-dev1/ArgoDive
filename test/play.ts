@@ -7,7 +7,7 @@ import { startDriver } from '../src/driver.ts';
 import { hands } from '../src/hands.ts';
 import { ensureDriver } from '../src/install.ts';
 import { Screen } from '../src/screen.ts';
-import { comeForward } from './bar.ts';
+import { comeForward, shoot } from './bar.ts';
 import type { Action } from '../src/screen.ts';
 
 const PAGE = `<title>Aiming test</title><body style="margin:0;background:#f4f4f4;overflow:hidden"><canvas></canvas><script>
@@ -59,6 +59,7 @@ async function run(): Promise<string> {
       if (process.env.DIVE_DEBUG) console.log(JSON.stringify({ outer, inner, box, picture: [look.picture.width, look.picture.height] }));
       const done = screen.act([{ do: 'follow', x: cx - side / 2, y: cy - side / 2, w: side, h: side, clicks: 0, seconds, ...more }]);
       await Promise.race([sleep(1500), done]);
+      if (process.platform === 'darwin') await shoot(`play-${game}`);
       page.webContents.send('go');
       const { report } = await done;
       const score = new Promise<Score>((resolve) => ipcMain.once('score', (_, all: Score) => resolve(all)));

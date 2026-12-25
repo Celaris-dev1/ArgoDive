@@ -23,7 +23,8 @@ async function pair(one: Bytes, two: Bytes, between = (bytes: Bytes): Bytes[] =>
       const give = () => between(bytes).forEach((each) => ends[to]?.take(each));
       ends[to] ? give() : waiting.push(give);
     },
-    close() {},
+    // As with a real connection, the other end hears of it.
+    close: () => queueMicrotask(() => ends[to]?.close()),
   });
   const on = (side: 'computer' | 'phone') => ({ open: () => heard[side].push('open'), message: (message: unknown) => heard[side].push(message), close: () => heard[side].push('closed') });
   ends.computer = line('computer', one, pipe('phone'), on('computer'));

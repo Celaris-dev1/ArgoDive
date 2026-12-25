@@ -1,5 +1,6 @@
 /** Drives the bar of a running app from outside, and takes pictures of the whole screen. */
 import { execFile } from 'node:child_process';
+import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 import { promisify } from 'node:util';
 
@@ -17,13 +18,16 @@ export async function comeForward() {
 
 /** A picture of the whole screen, to look at afterwards. */
 export async function shoot(name: string) {
+  mkdirSync('shots', { recursive: true });
   const to = join(process.cwd(), 'shots', `${name}.png`);
   const command = windows
     ? ['powershell', '-NoProfile', '-Command', `Add-Type -AssemblyName System.Windows.Forms,System.Drawing; $b=[Windows.Forms.Screen]::PrimaryScreen.Bounds; $i=New-Object Drawing.Bitmap $b.Width,$b.Height; [Drawing.Graphics]::FromImage($i).CopyFromScreen(0,0,0,0,$i.Size); $i.Save('${to}')`]
     : mac
       ? ['screencapture', '-x', to]
       : ['scrot', '-o', to];
-  await Bun.spawn(command, { stdout: 'ignore', stderr: 'inherit' }).exited;
+  const [program = '', ...rest] = command;
+  // Some of these tests run inside Electron.
+  await promisify(execFile)(program, rest).catch((error: Error) => console.log(error.message));
 }
 
 export async function until<T>(what: string, look: () => Promise<T | false | null | undefined>, ms = 30_000): Promise<T> {

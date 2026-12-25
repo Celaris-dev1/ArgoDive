@@ -29,7 +29,7 @@ jobs:
           sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
           mkdir -p $ANDROID_AVD_HOME
           tools=$ANDROID_HOME/cmdline-tools/latest/bin
-          (sudo apt-get update -q && sudo apt-get install -y -q espeak-ng) > sound.log 2>&1 || tail sound.log
+          (sudo apt-get update -q && sudo apt-get install -y -q libttspico-utils) > sound.log 2>&1 || tail -n 5 sound.log
           (yes | $tools/sdkmanager "$IMAGE" emulator platform-tools > sdk.log 2>&1
            echo no | $tools/avdmanager create avd -n phone -k "$IMAGE" -d pixel_7 >> sdk.log 2>&1
            touch phone.ready) &

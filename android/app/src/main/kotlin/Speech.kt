@@ -89,10 +89,9 @@ class Ears(private val context: Context, private val tell: (String, Any?) -> Uni
                 errors += 1
                 if (errors > MOST_ERRORS) return give("missing")
                 if (here && SpeechRecognizer.isRecognitionAvailable(context)) {
+                    // Android gets the language by itself once it was missed, and the phone's speech service hears meanwhile.
                     here = false
                     tryAgain = SystemClock.uptimeMillis() + LEARNS_MS
-                    // It learns the language for the next time, while the phone's speech service hears for it.
-                    if (Build.VERSION.SDK_INT >= 33 && error == SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE) listener?.triggerModelDownload(wanted)
                 }
                 listener?.destroy()
                 listener = null
