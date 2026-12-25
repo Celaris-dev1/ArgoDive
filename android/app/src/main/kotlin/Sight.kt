@@ -4,6 +4,7 @@ import android.accessibilityservice.AccessibilityService
 import android.graphics.Bitmap
 import android.graphics.Rect
 import android.os.Build
+import android.os.SystemClock
 import android.util.Base64
 import android.view.Display
 import android.view.WindowManager
@@ -26,6 +27,9 @@ private const val QUALITY = 70
 /** Android takes no more than about three pictures a second. */
 private const val PICTURE_AGAIN_MS = 340L
 private const val PICTURE_TRIES = 4
+/** An app that has just been opened shows an empty page first. */
+private const val EMPTY_MS = 2_500L
+private const val LOOK_AGAIN_MS = 100L
 
 class Gone(why: String) : Exception(why)
 
@@ -50,10 +54,23 @@ class Sight(private val hands: AccessibilityService) {
     }
 
     fun look(apps: Apps): JSONObject {
+        val until = SystemClock.uptimeMillis() + EMPTY_MS
+        while (true) {
+            val seen = mutableMapOf<Int, AccessibilityNodeInfo>()
+            val shown = see(apps, seen)
+            if (SystemClock.uptimeMillis() > until || seen.values.any { it.isClickable || !it.text.isNullOrBlank() || !it.contentDescription.isNullOrBlank() }) {
+                looks.addLast(seen)
+                while (looks.size > LOOKS) looks.removeFirst()
+                return shown
+            }
+            Thread.sleep(LOOK_AGAIN_MS)
+        }
+    }
+
+    private fun see(apps: Apps, seen: MutableMap<Int, AccessibilityNodeInfo>): JSONObject {
         val whole = screen
         val used = windows()
         front = used.lastOrNull()
-        val seen = mutableMapOf<Int, AccessibilityNodeInfo>()
         val things = JSONArray()
         var owner = ""
         for (window in used) {
@@ -61,8 +78,6 @@ class Sight(private val hands: AccessibilityService) {
             owner = root.packageName?.toString().orEmpty()
             list(root, 0, seen, things)
         }
-        looks.addLast(seen)
-        while (looks.size > LOOKS) looks.removeFirst()
         return JSONObject()
             .put("id", if (owner.isEmpty()) 0 else apps.number(owner))
             .put("app", apps.name(owner))

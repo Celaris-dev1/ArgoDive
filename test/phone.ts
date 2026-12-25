@@ -3,6 +3,7 @@
  * The AI is played by this program, so nothing leaves the machine; the rest is the real thing.
  */
 import { mkdirSync } from 'node:fs';
+import { connect } from 'node:http2';
 import { letPhonesIn } from '../app/phones.ts';
 import type { Phones } from '../app/phones.ts';
 import { Session } from '../app/session.ts';
@@ -96,9 +97,10 @@ interface Asked {
 /** What a model would answer. Each part of the screen is found by its words, as a model would. */
 function think({ messages, tools }: Asked): [name: string, args: object] {
   if (tools.some(({ function: { name } }) => name === 'ready')) return ['ready', { number: 7 }];
-  const words = ({ content }: Asked['messages'][number]) => (typeof content === 'string' ? content : JSON.stringify(content));
+  const words = ({ content }: Asked['messages'][number]) =>
+    typeof content === 'string' ? content : Array.isArray(content) ? (content as { text?: string }[]).map(({ text = '' }) => text).join('\n') : '';
   const all = messages.map(words);
-  const task = all.find((text) => /^(?:search the settings|text ada)/i.test(text)) ?? '';
+  const task = all.findLast((text) => /^(?:search the settings|text ada)/i.test(text)) ?? '';
   const screen = all.at(-1) ?? '';
   if (tools.some(({ function: { name } }) => name === 'verdict')) return ['verdict', { missing: '', finished: true }];
   const number = (label: RegExp) => Number(screen.split('\n').find((row) => label.test(row))?.match(/\[(\d+)\]/)?.[1]);
@@ -108,8 +110,8 @@ function think({ messages, tools }: Asked): [name: string, args: object] {
   }
   if (!/Settings/.test(screen.split('\n').slice(0, 6).join('\n'))) return ['act', { saying: 'Opening Settings', actions: [{ do: 'open', name: 'Settings' }] }];
   const field = number(/\] edit /);
-  if (field) return /value=\\?"battery/i.test(screen) ? ['done', { text: 'Here is what I found.' }] : ['act', { saying: 'Typing battery', actions: [{ do: 'set', n: field, text: 'battery' }] }];
-  const open = number(/\] \w[\w ]* \\?"[^"]*search/i);
+  if (field) return /value="battery/i.test(screen) ? ['done', { text: 'Here is what I found.' }] : ['act', { saying: 'Typing battery', actions: [{ do: 'set', n: field, text: 'battery' }] }];
+  const open = number(/\] \w[\w ]* "[^"]*search/i);
   return open ? ['act', { saying: 'Opening the search', actions: [{ do: 'click', n: open }] }] : ['give_up', { text: `No search here: ${screen.slice(0, 1500)}` }];
 }
 const asked: Asked[] = [];
@@ -149,6 +151,10 @@ async function useThePhone() {
   const bar = await page('bar');
   await sleep(1_000);
   await shoot('eyes');
+  // The first time it listens, Android gets what it needs to do so by itself.
+  console.log('speech:', (await bar.ask('listen')) ?? 'there');
+  await sleep(2_000);
+  await bar.ask('unlisten');
 
   const opened = await want(bar, 'open settings');
   check('opens an app without any AI', opened.mode === 'done' && /settings/.test(await front()), opened);
@@ -179,15 +185,18 @@ async function useThePhone() {
 
   await want(bar, 'go home');
   check('goes home', !/settings|argoai/.test(await front()), await front());
+  await sleep(1_500);
   await shoot('home');
 
   const found = await want(bar, 'search the settings for battery and tell me what is there');
   check('does a task with the AI: opens, presses, types', found.mode === 'done' && /found/.test(found.text), found);
   check('what was typed is really there', /battery/i.test(JSON.stringify(await bar.ask('look'))));
+  await sleep(1_000);
   await shoot('typed');
 
   const about = await want(bar, 'text Ada hello', ['confirm', 'done', 'failed']);
   check('asks before it sends', about.mode === 'confirm' && /Send "Hello" to Ada\?/.test(about.text), about);
+  await sleep(1_500);
   await shoot('asks');
   const before = await front();
   await bar.click('.no');
@@ -199,29 +208,63 @@ async function useThePhone() {
   await sayIt(bar);
 }
 
-/** Says something out loud to the phone while another app is in front, after pressing the eyes with a finger. */
+/** Presses the eyes with a finger while another app is in front, and says something out loud. */
 async function sayIt(bar: Page) {
   await shell('input keyevent HOME');
-  await sleep(1_000);
-  await bar.run(`(() => { const usual = window.fromAndroid; window.heard = []; window.fromAndroid = (news) => { if (news.event && news.event !== 'level') heard.push(news); if (news.event === 'level') window.loudest = Math.max(window.loudest ?? 0, news.value); usual(news); }; })()`);
-  const [wide, high] = (/(\d+)x(\d+)/.exec(await shell('wm size')) ?? []).slice(1).map(Number) as [number, number];
-  const eyes = (await bar.run(`(() => { const { left, top, width, height } = document.querySelector('.face').getBoundingClientRect(); return { x: left + width / 2, y: top + height / 2, w: innerWidth, h: innerHeight, scale: devicePixelRatio }; })()`)) as Record<'x' | 'y' | 'w' | 'h' | 'scale', number>;
-  console.log('eyes', JSON.stringify(eyes), wide, high);
-  await shoot('eyes-again');
-  await shell('dumpsys window windows').then((all) => Bun.write('shots/windows.txt', all));
-  const why = await bar.ask<string | null>('listen');
-  console.log(`speech on this phone: ${why ?? 'there'}`);
-  if (why) return;
   await sleep(1_500);
-  const micro = await shell('dumpsys audio | grep -iA12 "recording activity"');
-  console.log('microphone:', micro.slice(0, 1_200));
-  for (let i = 0; i < 2; i++) {
-    await Bun.spawn(['bash', '-c', 'espeak-ng -s 140 -w open.wav "open settings" && paplay open.wav']).exited;
-    await sleep(4_000);
+  await shoot('eyes-again');
+  await bar.run(`(() => { const usual = window.fromAndroid; window.heard = []; window.loudest = 0; window.fromAndroid = (news) => { if (news.event === 'level') loudest = Math.max(loudest, news.value); else if (news.event) heard.push(news); usual(news); }; })()`);
+  const at = /Argo Dive, frame=\[Rect\((\d+), (\d+) - (\d+), (\d+)\)\]/.exec(await shell('dumpsys window windows'))?.slice(1).map(Number);
+  if (!at) throw new Error('The eyes are not on the screen.');
+  const [left = 0, top = 0, right = 0, bottom = 0] = at;
+  await shell(`input tap ${Math.round((left + right) / 2)} ${Math.round((top + bottom) / 2)}`);
+  await until('a finger on the eyes makes it listen', async () => !['rest', undefined].includes(await bar.mode()));
+  let done = false;
+  for (let i = 0; i < 3 && !done; i++) {
+    await sleep(1_500);
+    await speak('open settings');
+    done = await until('what was said happens', async () => /settings/.test(await front()), 8_000).then(() => true, () => false);
   }
   await shoot('heard');
-  console.log('heard', JSON.stringify(await bar.run('({ heard, loudest: window.loudest })')), await front());
-  await bar.ask('unlisten');
+  check('does what was said out loud', done, await bar.run('({ heard, loudest })'));
+}
+
+/** Puts a voice into the microphone of the virtual phone, through the door its maker left for that. */
+async function speak(words: string) {
+  await Bun.spawn(['espeak-ng', '-s', '140', '-w', 'said.wav', words]).exited;
+  const wav = Buffer.from(await Bun.file('said.wav').arrayBuffer());
+  const rate = wav.readUInt32LE(24);
+  // Some silence before and after it, as there always is.
+  const sound = Buffer.concat([Buffer.alloc(rate), wav.subarray(44), Buffer.alloc(rate * 4)]);
+  const number = (value: number) => {
+    const bytes: number[] = [];
+    for (; value > 127; value = Math.floor(value / 128)) bytes.push((value % 128) | 128);
+    return Buffer.from([...bytes, value]);
+  };
+  const field = (tag: number, bytes: Buffer) => Buffer.concat([Buffer.from([(tag << 3) | 2]), number(bytes.length), bytes]);
+  // Its rate, one channel, and 16 bits for each point.
+  const format = field(1, Buffer.concat([Buffer.from([0x08]), number(rate), Buffer.from([0x18, 1])]));
+  const line = connect('http://127.0.0.1:8556');
+  const stream = line.request({ ':method': 'POST', ':path': '/android.emulation.control.EmulatorController/injectAudio', 'content-type': 'application/grpc', te: 'trailers' });
+  const over = new Promise<void>((resolve) => {
+    stream.on('trailers', (end) => end['grpc-status'] !== '0' && console.log('microphone:', end['grpc-status'], end['grpc-message']));
+    stream.on('response', (begin) => begin['grpc-status'] && console.log('microphone:', begin['grpc-status'], begin['grpc-message']));
+    stream.on('error', (error) => (console.log('microphone:', error.message), resolve()));
+    stream.on('close', resolve);
+  });
+  stream.resume();
+  const part = Math.round(rate * 0.03) * 2;
+  const from = performance.now();
+  for (let i = 0; i * part < sound.length && !stream.destroyed; i++) {
+    const packet = Buffer.concat([format, field(3, sound.subarray(i * part, (i + 1) * part))]);
+    const head = Buffer.alloc(5);
+    head.writeUInt32BE(packet.length, 1);
+    stream.write(Buffer.concat([head, packet]));
+    await sleep(Math.max(0, from + (i + 1) * 30 - performance.now()));
+  }
+  stream.end();
+  await Promise.race([over, sleep(3_000)]);
+  line.close();
 }
 
 async function useTheComputer() {
@@ -263,11 +306,12 @@ async function useTheComputer() {
   await shoot('computer');
   await home.run(`(() => { const field = document.querySelector('textarea'); field.value = 'email Ada that I am late'; field.dispatchEvent(new Event('input')); document.querySelector('.send').click(); })()`);
   await until('the computer asks through the phone', async () => (await home.mode()) === 'confirm');
-  await sleep(400);
+  await sleep(1_500);
   await shoot('computer-asks');
   await home.click('.yes');
   await until('the computer has done it', async () => (await home.mode()) === 'done');
   check('the computer was told what was said and agreed', JSON.stringify(heard.filter(({ type }) => type !== 'look')) === JSON.stringify([{ type: 'submit', text: 'email Ada that I am late' }, { type: 'confirm', yes: true, about: 'Send the email to Ada?' }]), heard);
+  await sleep(1_500);
   await shoot('computer-done');
   open.close();
   await until('the phone notices that the computer has gone', async () => (await home.run(`document.querySelector('.home').dataset.link`)) === 'far');

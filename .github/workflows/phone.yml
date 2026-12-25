@@ -29,7 +29,7 @@ jobs:
           sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
           mkdir -p $ANDROID_AVD_HOME
           tools=$ANDROID_HOME/cmdline-tools/latest/bin
-          (sudo apt-get update -q && sudo apt-get install -y -q pulseaudio pulseaudio-utils espeak-ng) > sound.log 2>&1 || tail sound.log
+          (sudo apt-get update -q && sudo apt-get install -y -q espeak-ng) > sound.log 2>&1 || tail sound.log
           (yes | $tools/sdkmanager "$IMAGE" emulator platform-tools > sdk.log 2>&1
            echo no | $tools/avdmanager create avd -n phone -k "$IMAGE" -d pixel_7 >> sdk.log 2>&1
            touch phone.ready) &
@@ -38,13 +38,10 @@ jobs:
           cd android && ./gradlew --console=plain assembleDebug
           cd .. && for i in $(seq 300); do [ -f phone.ready ] && break; sleep 1; done
           tail -3 sdk.log
+          grep -n -A12 'injectAudio\|^message AudioPacket\|^message AudioFormat' $ANDROID_HOME/emulator/lib/emulator_controller.proto > sound.log || true
       - name: Start it
         run: |
-          # What is played on this machine is what the phone hears.
-          pulseaudio --start --exit-idle-time=-1
-          pactl load-module module-null-sink sink_name=air
-          pactl set-default-sink air && pactl set-default-source air.monitor
-          nohup $ANDROID_HOME/emulator/emulator -avd phone -allow-host-audio -no-window -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 4096 -cores 4 > emulator.log 2>&1 &
+          nohup $ANDROID_HOME/emulator/emulator -avd phone -grpc 8556 -no-window -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 4096 -cores 4 > emulator.log 2>&1 &
           sleep 10 && pgrep -f qemu-system > /dev/null || { cat emulator.log; exit 1; }
           timeout 240 $ANDROID_HOME/platform-tools/adb wait-for-device shell 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 1; done; input keyevent 82; settings put global window_animation_scale 1'
       - name: Use the app on it

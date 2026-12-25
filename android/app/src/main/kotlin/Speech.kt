@@ -8,6 +8,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.speech.RecognitionListener
 import android.speech.RecognizerIntent
 import android.speech.SpeechRecognizer
@@ -18,6 +19,7 @@ import java.util.Locale
 /** Something may go wrong this often in a row before the person is told that nothing can be heard. */
 private const val MOST_ERRORS = 4
 private const val AGAIN_MS = 150L
+private const val LEARNS_MS = 60_000L
 
 /** Listens until it is told to stop, and says what it hears while it is being said. */
 class Ears(private val context: Context, private val tell: (String, Any?) -> Unit) : RecognitionListener {
@@ -25,12 +27,18 @@ class Ears(private val context: Context, private val tell: (String, Any?) -> Uni
     private var listener: SpeechRecognizer? = null
     private var on = false
     private var errors = 0
-    /** Off once this phone turned out not to know the language by itself. */
-    private var here = Build.VERSION.SDK_INT >= 31 && SpeechRecognizer.isOnDeviceRecognitionAvailable(context)
+    /** Whether the phone hears by itself, without the internet. Off for a while once it turned out not to know the language. */
+    private var here = false
+    private var tryAgain = 0L
+    private val wanted = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+        .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+        .putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault().toLanguageTag())
+        .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
 
     /** Why it cannot listen, or nothing. */
     fun start(): String? {
         if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) return "blocked"
+        here = Build.VERSION.SDK_INT >= 31 && SystemClock.uptimeMillis() >= tryAgain && SpeechRecognizer.isOnDeviceRecognitionAvailable(context)
         if (!here && !SpeechRecognizer.isRecognitionAvailable(context)) return "missing"
         on = true
         errors = 0
@@ -44,12 +52,7 @@ class Ears(private val context: Context, private val tell: (String, Any?) -> Uni
             it.setRecognitionListener(this)
             listener = it
         }
-        ears.startListening(
-            Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
-                .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-                .putExtra(RecognizerIntent.EXTRA_LANGUAGE, Locale.getDefault().toLanguageTag())
-                .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true),
-        )
+        ears.startListening(wanted)
     }
 
     fun stop() {
@@ -85,7 +88,12 @@ class Ears(private val context: Context, private val tell: (String, Any?) -> Uni
             else -> {
                 errors += 1
                 if (errors > MOST_ERRORS) return give("missing")
-                if (here && SpeechRecognizer.isRecognitionAvailable(context)) here = false
+                if (here && SpeechRecognizer.isRecognitionAvailable(context)) {
+                    here = false
+                    tryAgain = SystemClock.uptimeMillis() + LEARNS_MS
+                    // It learns the language for the next time, while the phone's speech service hears for it.
+                    if (Build.VERSION.SDK_INT >= 33 && error == SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE) listener?.triggerModelDownload(wanted)
+                }
                 listener?.destroy()
                 listener = null
                 again()
