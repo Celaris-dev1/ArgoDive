@@ -1,5 +1,6 @@
 import { describe, expect, jest, test } from 'bun:test';
 import { IDLE_MS, Session } from '../app/session.ts';
+import { NoAI } from '../src/model.ts';
 import type { Run } from '../app/session.ts';
 import type { BarState } from '../app/state.ts';
 
@@ -186,5 +187,60 @@ describe('session', () => {
     } finally {
       jest.useRealTimers();
     }
+  });
+
+  test('keeps listening during work when asked to, and waits only while something is being said', async () => {
+    const seen: BarState[] = [];
+    const steps: string[] = [];
+    const session = new Session(
+      async (_, hooks, signal) => {
+        for (const step of ['one', 'two']) {
+          await tick();
+          await hooks.quiet?.();
+          signal.throwIfAborted();
+          steps.push(step);
+        }
+        return { ok: true, text: '', steps: 2 };
+      },
+      (state) => seen.push(state),
+      undefined,
+      () => true,
+    );
+    say(session, 'tidy the desktop');
+    expect(seen.at(-1)).toMatchObject({ mode: 'working', mic: true });
+    session.heard('st');
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(steps).toEqual([]);
+    session.heard('stop');
+    session.submit('');
+    await tick();
+    expect(steps).toEqual([]);
+    expect(seen.at(-1)).toMatchObject({ mode: 'done', text: 'Stopped', mic: false });
+  });
+
+  test('after numbers are shown, the next thing said is one of them', async () => {
+    const past: unknown[] = [];
+    const numbers = [{ n: 1, label: 'button "Save"', at: { x: 0, y: 0, w: 9, h: 9 } }];
+    const { session, now } = talk(async (_, __, ___, before) => {
+      past.push(before.at(-1)?.numbers);
+      return { ok: true, text: 'Say a number.', steps: 0, numbers };
+    });
+    say(session, 'show numbers');
+    await tick();
+    expect(now()).toMatchObject({ mode: 'ready', mic: true, numbers: true });
+    say(session, 'one');
+    await tick();
+    expect(past).toEqual([undefined, numbers]);
+  });
+
+  test('says how to put it right when there is no AI, and brings back what was asked', async () => {
+    const { session, now } = talk(async () => {
+      throw new NoAI('I need an AI for that.');
+    });
+    session.submit('write a poem');
+    await tick();
+    expect(now()).toMatchObject({ mode: 'failed', fix: 'ai' });
+    session.open(false);
+    expect(now()).toMatchObject({ fix: undefined, recent: ['write a poem'] });
   });
 });
