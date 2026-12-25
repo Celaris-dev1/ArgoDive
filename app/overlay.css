@@ -88,14 +88,14 @@
 /* For "click 12" */
 .numbers b {
   position: absolute;
-  min-width: 18px;
-  height: 18px;
+  min-width: 16px;
+  height: 16px;
   padding: 0 4px;
-  border-radius: 6px;
+  border-radius: 5px;
   background: #171717;
   box-shadow: 0 0 0 1.5px #fff;
   color: #fff;
-  font: 600 12px/18px Geist, system-ui, sans-serif;
+  font: 600 11px/16px Geist, system-ui, sans-serif;
   font-variant-numeric: tabular-nums;
   text-align: center;
 }

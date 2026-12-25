@@ -49,10 +49,10 @@ export function replaces(actions: readonly Action[], tree: string, label: (n: nu
 
 /** Whether this closes something without keeping what was written in it. */
 export function unsaves(actions: readonly Action[], tree: string, label: (n: number | undefined) => string): boolean {
-  const asks = /\b(?:want to save|save (?:your )?changes|save changes)\b/i.test(tree);
+  const asks = /\b(?:want to save|save (?:your )?changes|(?:will|would) be lost)\b|\b(?:restore|recover)\b[^.?!"]{0,60}\b(?:data|documents?|files?|work|changes)\b[^.?!"]{0,20}\?/i.test(tree);
   return actions.some(
     (action) =>
-      (action.do === 'click' && (/^&?(?:do(?: not|n.?t) save|close without saving|discard)\b/i.test(name(label(action.n))) || (asks && /^&?no$/i.test(name(label(action.n)))))) ||
+      (action.do === 'click' && (/^&?(?:do(?: not|n.?t) (?:save|restore|recover)|close without saving|discard)\b/i.test(name(label(action.n))) || (asks && /^&?no$/i.test(name(label(action.n)))))) ||
       (asks && action.do === 'keys' && /^(?:alt\+)?n$/i.test(action.keys.replace(/\s/g, ''))),
   );
 }

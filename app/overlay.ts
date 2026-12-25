@@ -139,8 +139,8 @@ export function mountOverlay(host: HTMLElement, grab: (on: boolean) => void = ()
           ...drawing.items.map(({ n, at }) => {
             const badge = Object.assign(document.createElement('b'), { textContent: String(n) });
             // On the corner, so what it belongs to can still be read.
-            badge.style.left = `${Math.max(at.x - 6, 2)}px`;
-            badge.style.top = `${Math.max(at.y - 7, 2)}px`;
+            badge.style.left = `${Math.max(at.x - 9, 1)}px`;
+            badge.style.top = `${Math.max(at.y - 9, 1)}px`;
             return badge;
           }),
         );

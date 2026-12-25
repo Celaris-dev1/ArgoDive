@@ -1,7 +1,8 @@
 {
   "name": "argo-dive",
-  "version": "0.1.2",
+  "version": "0.2.0",
   "private": true,
+  "license": "Apache-2.0",
   "description": "Say what you want done and watch it happen on your own computer.",
   "type": "module",
   "bin": {

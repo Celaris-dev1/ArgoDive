@@ -10,3 +10,11 @@ Argo Dive is built with:
 - Instant commands (`src/instant.ts`) take their idea and part of their wording from [LocalDive](https://github.com/EschatiaLabs/localdive) by Eschatia Labs, Apache 2.0. The English phrases were shortened and rewritten for TypeScript.
 - [Silero VAD](https://github.com/snakers4/silero-vad), MIT, for noticing when you have finished talking.
 - [electron-updater](https://github.com/electron-userland/electron-builder), MIT.
+
+Ideas, without their code, from other open projects that work the computer for you:
+
+- [OpenSky](https://github.com/saadkamal/opensky), MIT: pressing things by their number, and starting without choosing an AI.
+- [Freefall](https://github.com/walidboulanouar/freefall): apps that are never looked at, spoken answers, and proof of where a release was built.
+- [Dive Makeup](https://github.com/web-casa/divemakeup): the steps so far under the pointer, asking before every step, and bringing back earlier requests.
+- [DeskDive](https://github.com/lymvista/deskdive): being used by another assistant over MCP.
+- [Open Skydive](https://github.com/Anil-matcha/Open-Skydive): bringing any model.

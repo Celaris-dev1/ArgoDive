@@ -482,7 +482,8 @@ export async function start() {
     webPreferences: { preload: join(here, 'preload.cjs') },
   } satisfies BrowserWindowConstructorOptions;
   function openPage(size: { width: number; height: number }, hash: string): BrowserWindow {
-    const window = new BrowserWindow({ ...page, ...size });
+    const window = new BrowserWindow({ ...page, ...size, show: false });
+    window.once('ready-to-show', () => window.show());
     window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
     window.webContents.on('will-navigate', (event) => event.preventDefault());
     void window.loadFile(join(here, 'page.html'), { hash });

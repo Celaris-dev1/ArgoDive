@@ -93,7 +93,7 @@ ${process.platform === 'darwin' ? MAC : WINDOWS}
 - To make a new folder, use folder with its whole path instead of clicking.
 - For the menu bar, use menu with the whole path instead of clicking menus open.
 - To fill a field, use set with its number, or click it and then type.
-- Text that was already in a document belongs to the person. Never replace or delete it unless they asked for that: open a new tab or document (often ctrl+n), or add below it. If you are then asked to save the old text, cancel and open the app again; never choose not to save it.
+- Text that was already in a document belongs to the person. Never replace or delete it unless they asked for that: open a new tab or document (often ctrl+n), or add below it. If you are then asked to save the old text, cancel and open the app again; never choose not to save it. When an app offers to bring back unsaved work, say yes.
 - Read what happened. If nothing changed or an action failed, try another way instead of repeating it.
 - Set confirm before anything that sends, posts, pays, orders, deletes, installs or changes an account. Say exactly what will happen.
 - Never type passwords, codes, card numbers or recovery phrases. Use ask so the person does that part.
@@ -515,7 +515,7 @@ async function work(
       continue;
     }
     if (promised || lost || replaced || unsaved || care === 'all' || verdict.kind === 'ask') {
-      const about = [promised, lost ? 'Replace the text that is already there' : '', replaced ? 'Replace the file that is already there' : '', unsaved ? 'Close it without saving what was written' : '', risky && done > 0 ? `${risky} again` : risky].filter(Boolean).join('. ') || saying || 'Do the next step';
+      const about = [promised, lost ? 'Replace the text that is already there' : '', replaced ? 'Replace the file that is already there' : '', unsaved ? 'Lose what was not saved' : '', risky && done > 0 ? `${risky} again` : risky].filter(Boolean).join('. ') || saying || 'Do the next step';
       if (!(await hooks.confirm(about, verdict.kind === 'ask' ? verdict.action : plan.at(-1)))) {
         log.push(`The person refused: ${about}`);
         reply('The person said no. Do not try it another way. Finish the rest, or call give_up.');

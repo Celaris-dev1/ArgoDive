@@ -1,31 +1,55 @@
 # Argo Dive
 
-Say what you want done and watch it happen on your own computer.
+Say what you want done and watch it happen on your own computer, in the apps you already use.
 
-**Beta, by invitation.** [Download for Windows](https://github.com/Celaris-dev1/ArgoDive/releases) and paste your invite code. Mac and Linux come later.
+![Dive listening, working, asking first, and done](docs/bar.png)
 
-Your voice is turned into words on your own computer. While Dive works, pictures of your screen go to its AI. Dive asks before it sends, pays, deletes or installs, and never types passwords. Moving your mouse pauses it; Esc stops it. New versions install themselves while you are away.
+[Download for Windows or Mac](https://github.com/Celaris-dev1/ArgoDive/releases). It is a beta: short jobs in one app go best.
 
-## Try it from source
+- **Any AI.** Paste a key from OpenAI, Anthropic, Google, OpenRouter, Groq, xAI, NVIDIA, River or any compatible service, and Dive finds the quickest model that fits. Ollama and LM Studio on your computer work too, and so does an Argo invite code.
+- **Quick.** Simple requests, such as opening an app, saving or scrolling, need no AI at all. For the rest, Dive starts looking and thinking while you finish your sentence.
+- **Shows you how.** Ask "how do I…" and it points at what to press instead of doing it.
+- **Hands free.** Say "show numbers", then "click 12".
+- **Works with others.** `dive mcp` lets another assistant use your computer through Dive, with the same care.
 
-Needs [Bun](https://bun.sh) on Windows or Linux, and any OpenAI-compatible model that can see pictures and use tools.
+## You stay in charge
+
+Dive asks before it sends, pays, deletes, installs or throws away unsaved work, and never types passwords. One yes is for one time. Moving your mouse pauses it; Esc stops it. You can have it ask before every step, or only ever show you.
+
+Your voice is turned into words on your own computer. While Dive works, the text of the window it works in, and pictures of it when they are needed, go to the AI you chose, and nowhere else. It never looks at password managers, or at any app you add to that list. Your key is kept encrypted by your computer.
+
+## On a Mac
+
+Needs an Apple chip. The app is not signed with an Apple account yet, so the first time, open it from **System Settings → Privacy & Security → Open Anyway**. Dive then shows you the two permissions it needs.
+
+## From the command line
+
+Needs [Bun](https://bun.sh).
 
 ```sh
 bun install
-DIVE_BASE_URL=https://your-model.example/v1 DIVE_API_KEY=... DIVE_MODEL=your-model \
-  bun src/main.ts "open the calculator and work out 18 times 24"
+DIVE_API_KEY=... bun src/main.ts "open the calculator and work out 18 times 24"
+```
+
+The key says whose it is. For another service, set `DIVE_BASE_URL` and `DIVE_MODEL` as well.
+
+For another assistant, add this to its MCP servers. It has to be able to ask you things (MCP calls that elicitation); otherwise Dive leaves anything risky undone.
+
+```json
+{ "command": "bun", "args": ["/path/to/ArgoDive/src/main.ts", "mcp"], "env": { "DIVE_API_KEY": "..." } }
 ```
 
 The first run downloads [Cua Driver](https://github.com/trycua/cua), which sees and uses the windows. Its version and checksum are pinned, and its usage reporting is off.
-
-The picture and text of the window being used go to the model. Ctrl+C stops everything.
 
 ## Check
 
 ```sh
 bun run typecheck && bun test
 bun test/smoke.ts   # opens a real text editor and uses it; no model needed
+bun run app         # the app itself
 bun run installer   # packages the app into dist/
 ```
 
-Built with the work of others: see [CREDITS.md](CREDITS.md).
+Every push also installs and uses the app on a real Windows and a real Mac. Releases come with checksums and proof of where they were built: `gh attestation verify <file> --repo Celaris-dev1/ArgoDive`.
+
+[Apache 2.0](LICENSE). Built with the work of others: see [CREDITS.md](CREDITS.md).

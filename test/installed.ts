@@ -54,6 +54,8 @@ const child = spawn(
     '--use-fake-ui-for-media-stream',
     '--use-fake-device-for-media-stream',
     `--use-file-for-fake-audio-capture=${voice}%noloop`,
+    // The recording lies outside what a Mac's sound service may read.
+    ...(process.platform === 'darwin' ? ['--disable-features=AudioServiceSandbox,AudioServiceOutOfProcess'] : []),
     ...(process.platform === 'linux' ? ['--no-sandbox'] : []),
   ],
   { env: { ...env, DIVE_HOME: home, DIVE_BASE_URL: `http://127.0.0.1:${gateway.port}/dive/v1`, DIVE_DEBUG: '1' }, stdio: 'inherit' },

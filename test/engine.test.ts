@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { dive, headStart, toAction } from '../src/engine.ts';
 import type { Ask, Message } from '../src/model.ts';
-import { judge, overwrites, replaces } from '../src/safety.ts';
+import { judge, overwrites, replaces, unsaves } from '../src/safety.ts';
 import { Screen } from '../src/screen.ts';
 import { fakeComputer } from './fakes.ts';
 
@@ -472,4 +472,12 @@ test('the check is told what an edit replaced', async () => {
   const model = script(act({ do: 'set', n: 0, text: 'Hello' }), ['done', { text: 'Fixed.' }], yes);
   await dive('fix the spelling', new Screen(pc.driver), model.ask, people());
   expect(JSON.stringify(model.seen[2])).toContain('before, it said: Helo');
+});
+
+test('work an app offers to bring back is not thrown away without a yes', () => {
+  const tree = 'It seems that the previous session did not end normally. Do you want to restore the available data? If not, all this data will be lost.';
+  const label = (n: number | undefined) => ['push button "No"', 'push button "Yes"'][n ?? 0] ?? '';
+  expect(unsaves([{ do: 'click', n: 0 }], tree, label)).toBe(true);
+  expect(unsaves([{ do: 'click', n: 1 }], tree, label)).toBe(false);
+  expect(unsaves([{ do: 'click', n: 0 }], 'Do you want to open the page?', label)).toBe(false);
 });
