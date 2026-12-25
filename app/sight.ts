@@ -30,29 +30,40 @@ export async function watch({ x, y, w, h }: Watched, started: () => void, seen: 
   });
 }
 
-/** How long it takes until the pointer is where it was sent, so moving things are led by this much. */
-const LEAD_MS = 30;
+/** How long it takes until the pointer is where it was sent. Moving things are led by this much, and by how late the picture came. */
+const LEAD_MS = 14;
+/** A picture later than this is not worth guessing from. */
+const LATEST_MS = 250;
 const STILL_MS = 50;
 /** A wider picture than this costs more time than it gives back. */
 const WIDEST = 480;
 
 /** Says where the thing is in every new picture, in parts of the screen, as long as it can be seen `within` this part of it. */
-export async function follow(thing: Watched, within: Watched, started: () => void, seen: (spot: { x: number; y: number }) => void) {
+export async function follow(thing: Watched, within: Watched, clock: Clock, started: () => void, seen: (spot: { x: number; y: number }) => void) {
   let small: OffscreenCanvasRenderingContext2D | undefined;
   let tracker: Tracker | undefined;
   let latest: ImageData | undefined;
   let looked = 0;
-  const tell = () => {
+  let came = 0;
+  /** How far apart the pictures come: on a slow computer a short pause does not mean that everything stands still. */
+  let apart = 16;
+  const tell = (taken: number) => {
     looked = performance.now();
-    const spot = latest && tracker?.find(latest, looked, LEAD_MS);
+    const spot = latest && tracker?.find(latest, taken, looked - taken + LEAD_MS);
     if (!latest || !spot) return;
     const inside = (part: number) => Math.min(Math.max(part, 0), 1);
     seen({ x: within.x + inside(spot.x / latest.width) * within.w, y: within.y + inside(spot.y / latest.height) * within.h });
   };
   // A screen that stands still sends no pictures, and then the thing is still where it was.
-  setInterval(() => performance.now() - looked > STILL_MS && tell(), STILL_MS);
+  setInterval(() => performance.now() - looked > Math.max(STILL_MS, apart * 2.5) && tell(performance.now()), STILL_MS);
   await live((frame) => {
-    const { displayWidth, displayHeight } = frame;
+    const { displayWidth, displayHeight, timestamp } = frame;
+    const now = performance.now();
+    const late = now - (timestamp / 1000 - clock.ran + clock.at - performance.timeOrigin);
+    // Not every computer says when it was.
+    const taken = now - (late > 0 && late < LATEST_MS ? late : 16);
+    if (now - came < LATEST_MS) apart = apart * 0.8 + (now - came) * 0.2;
+    came = now;
     const area = { x: within.x * displayWidth, y: within.y * displayHeight, w: within.w * displayWidth, h: within.h * displayHeight };
     small ??= (() => {
       const scale = Math.min(1, WIDEST / area.w, Math.max(THING / Math.max(thing.w * displayWidth, thing.h * displayHeight), 0.1));
@@ -70,8 +81,14 @@ export async function follow(thing: Watched, within: Watched, started: () => voi
       });
       started();
     }
-    tell();
+    tell(taken);
   });
+}
+
+/** The same moment by the clock the pictures are timed with, and by the one every page has, in ms. */
+export interface Clock {
+  ran: number;
+  at: number;
 }
 
 /** Every new picture of the screen, the newest one only. The pointer is left out, because it would cover what it points at. */

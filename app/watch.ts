@@ -3,6 +3,7 @@ import { BrowserWindow, desktopCapturer, ipcMain, screen as displays, session } 
 import { join } from 'node:path';
 import { DriverError } from '../src/driver.ts';
 import type { Rect, Watch } from '../src/screen.ts';
+import type { Clock } from './sight.ts';
 
 const START_MS = 5_000;
 
@@ -60,7 +61,8 @@ export function watcher(here: string, place: (at: Rect) => Rect): Watch {
     try {
       await page.loadFile(join(here, 'page.html'), { hash: 'sight' });
       const part = ({ x, y, w, h }: Rect) => ({ x: (x - bounds.x) / bounds.width, y: (y - bounds.y) / bounds.height, w: w / bounds.width, h: h / bounds.height });
-      const watched = [spot, ...(within ? [place(within)] : [])].map((each) => JSON.stringify(part(each))).join();
+      const clock: Clock = { ran: Number(process.hrtime.bigint()) / 1e6, at: performance.timeOrigin + performance.now() };
+      const watched = [part(spot), clock, ...(within ? [part(place(within))] : [])].map((each) => JSON.stringify(each)).join();
       // Asking for the screen has to look like a click to the page.
       webContents.executeJavaScript(`watchSpot(${watched})`, true).catch(() => end(new DriverError('The screen cannot be watched on this computer.')));
       await over;

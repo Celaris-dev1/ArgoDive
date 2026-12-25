@@ -120,6 +120,7 @@ const DRAWN_MS = 70;
 const MOVED = 25;
 /** A click needs a moment to do something before it is worth another one. */
 const CLICK_AGAIN_MS = 120;
+const FIRST_CLICK_AGAIN_MS = 600;
 const SAVE_WAIT_MS = 2_500;
 const NAMED_MS = 700;
 const PAGE_WAIT_MS = 6_000;
@@ -740,6 +741,8 @@ export class Screen {
     const hands = await this.own.hands();
     let clicks = 0;
     let clicked = 0;
+    // The picture comes a little late, and until it does a target that has gone still seems to be there.
+    let patience = FIRST_CLICK_AGAIN_MS;
     let hit = { x: Number.NEGATIVE_INFINITY, y: 0 };
     let line: number | undefined;
     const go = async (to = { x: 0, y: 0 }) => {
@@ -750,7 +753,10 @@ export class Screen {
       }
       // One that has jumped away was hit; the same one gets a moment to do something first.
       const away = Math.hypot(spot.x - hit.x, spot.y - hit.y) > Math.max(at.w, at.h) * 1.5;
-      if (action.clicks > 0 && (away || Date.now() - clicked > CLICK_AGAIN_MS)) {
+      const after = Date.now() - clicked;
+      if (action.clicks > 0 && (away || after > patience)) {
+        // Learned from how long this one took to jump away, or that it stays where it is.
+        if (clicks > 0) patience = away && after < FIRST_CLICK_AGAIN_MS ? Math.max(CLICK_AGAIN_MS, after * 2.5) : CLICK_AGAIN_MS;
         clicked = Date.now();
         hit = spot;
         clicks += 1;
