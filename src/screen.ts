@@ -121,6 +121,7 @@ const MOVED = 25;
 /** A click needs a moment to do something before it is worth another one. */
 const CLICK_AGAIN_MS = 120;
 const SAVE_WAIT_MS = 2_500;
+const NAMED_MS = 700;
 const PAGE_WAIT_MS = 6_000;
 const LINK = /^https?:\/\//i;
 /** An address said or written without its beginning. */
@@ -889,6 +890,9 @@ export class Screen {
     if (!(await wait(done, 500)) && !mac && (await this.windows(signal))[0]?.id === box.id) await press(enter);
     if (!(await wait(done))) throw new DriverError('The file is not there yet. See what the save window says.');
     this.use(document);
+    // On a Mac the window goes by its old name for a moment.
+    if (mac && !document.title.includes(basename(target)))
+      await wait(async () => (await this.windows(signal)).some(({ id, title }) => id === document.id && title !== document.title) || undefined, NAMED_MS);
     return SAVED;
   }
 

@@ -32,7 +32,7 @@ jobs:
            touch phone.ready) &
           bun install --frozen-lockfile
           bun app/build.ts
-          cd android && gradle --console=plain assembleDebug
+          cd android && ./gradlew --console=plain assembleDebug
           cd .. && for i in $(seq 300); do [ -f phone.ready ] && break; sleep 1; done
           tail -3 sdk.log
       - name: Start it

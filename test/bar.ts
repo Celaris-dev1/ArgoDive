@@ -1,9 +1,19 @@
 /** Drives the bar of a running app from outside, and takes pictures of the whole screen. */
+import { execFile } from 'node:child_process';
 import { join } from 'node:path';
+import { promisify } from 'node:util';
 
 const windows = process.platform === 'win32';
 const mac = process.platform === 'darwin';
 export const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
+
+/**
+ * Puts this test's own window in front on a Mac, whatever was left open before. Dive does that for other programs;
+ * here it runs inside the very program that owns the window, and a Mac lets no program do it to itself.
+ */
+export async function comeForward() {
+  if (mac) await promisify(execFile)('osascript', ['-e', `tell application "System Events" to set frontmost of (first process whose unix id is ${process.pid}) to true`]).catch((error: Error) => console.log(error.message));
+}
 
 /** A picture of the whole screen, to look at afterwards. */
 export async function shoot(name: string) {

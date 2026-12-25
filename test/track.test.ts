@@ -7,15 +7,15 @@ type Ball = { x: number; y: number; r?: number; color?: number[] };
 /** Balls with soft edges, as they are after a picture was made smaller, on a page with a bar at the top. */
 function draw(...balls: Ball[]): Pixels {
   const data = new Uint8ClampedArray(WIDTH * HEIGHT * 4).fill(244);
-  for (let y = 0; y < HEIGHT; y++)
-    for (let x = 0; x < WIDTH; x++) {
-      const i = (y * WIDTH + x) * 4;
-      if (y < 8) data.fill(60, i, i + 3);
-      for (const { x: cx, y: cy, r = 5, color = [221, 34, 34] } of balls) {
+  for (let i = 0; i < 8 * WIDTH * 4; i += 4) data.fill(60, i, i + 3);
+  for (const { x: cx, y: cy, r = 5, color = [221, 34, 34] } of balls)
+    // Nothing of a ball is further from its middle than this, and most of the page is not.
+    for (let y = Math.max(Math.floor(cy - r - 1), 0); y < Math.min(cy + r + 1, HEIGHT); y++)
+      for (let x = Math.max(Math.floor(cx - r - 1), 0); x < Math.min(cx + r + 1, WIDTH); x++) {
+        const i = (y * WIDTH + x) * 4;
         const cover = Math.min(Math.max(r + 0.5 - Math.hypot(x + 0.5 - cx, y + 0.5 - cy), 0), 1);
         for (const c of [0, 1, 2]) data[i + c] = (data[i + c] ?? 0) * (1 - cover) + (color[c] ?? 0) * cover;
       }
-    }
   return { data, width: WIDTH, height: HEIGHT };
 }
 const boxed = ({ x, y }: Ball, around = 6) => ({ x: x - around, y: y - around, w: around * 2, h: around * 2 });

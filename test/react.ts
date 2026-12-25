@@ -7,6 +7,7 @@ import { startDriver } from '../src/driver.ts';
 import { hands } from '../src/hands.ts';
 import { ensureDriver } from '../src/install.ts';
 import { Screen } from '../src/screen.ts';
+import { comeForward } from './bar.ts';
 
 const TIMES = 30;
 /** Quicker than most people, with room for a slow test machine. */
@@ -23,6 +24,7 @@ async function run(): Promise<string> {
   const target = new BrowserWindow({ x: 150, y: 120, width: 600, height: 400, webPreferences: { nodeIntegration: true, contextIsolation: false } });
   await target.loadURL(`data:text/html,${encodeURIComponent(PAGE)}`);
   app.focus({ steal: true });
+  await comeForward();
   const driver = await startDriver(process.env.DIVE_DRIVER ?? (await ensureDriver(homedir())), join(tmpdir(), 'dive-react'));
   const times: number[] = [];
   ipcMain.on('key', (_, ms: number) => times.push(ms));

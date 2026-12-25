@@ -7,6 +7,7 @@ import { startDriver } from '../src/driver.ts';
 import { hands } from '../src/hands.ts';
 import { ensureDriver } from '../src/install.ts';
 import { Screen } from '../src/screen.ts';
+import { comeForward } from './bar.ts';
 import type { Action } from '../src/screen.ts';
 
 const PAGE = `<title>Aiming test</title><body style="margin:0;background:#f4f4f4;overflow:hidden"><canvas></canvas><script>
@@ -39,6 +40,7 @@ async function run(): Promise<string> {
   const page = new BrowserWindow({ x: 150, y: 120, width: 800, height: 560, webPreferences: { nodeIntegration: true, contextIsolation: false } });
   await page.loadURL(`data:text/html,${encodeURIComponent(PAGE)}`);
   app.focus({ steal: true });
+  await comeForward();
   const driver = await startDriver(process.env.DIVE_DRIVER ?? (await ensureDriver(homedir())), join(tmpdir(), 'dive-play'));
   try {
     const screen = new Screen(driver, undefined, { watch: watcher(import.meta.dirname, toLayout), hands });

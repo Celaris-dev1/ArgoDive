@@ -23,7 +23,8 @@ const ROUGHLY = 90;
 const AROUND = 36;
 
 export class Tracker {
-  private readonly points: { dx: number; dy: number; r: number; g: number; b: number }[] = [];
+  /** Its pixels as dx, dy, r, g, b in a row; this is gone through thousands of times for every picture. */
+  private readonly points: Int16Array;
   private last: { x: number; y: number; at: number } | null;
   private speed = { x: 0, y: 0 };
 
@@ -48,8 +49,9 @@ export class Tracker {
       }
     // What is behind the thing will be something else once it moves.
     const own = all.filter((point) => point.own);
-    this.points = own.length >= 6 ? own : all;
-    const [xs, ys] = [this.points.map(({ dx }) => dx), this.points.map(({ dy }) => dy)];
+    const points = own.length >= 6 ? own : all;
+    this.points = Int16Array.from(points.flatMap(({ dx, dy, r, g, b }) => [dx, dy, r, g, b]));
+    const [xs, ys] = [points.map(({ dx }) => dx), points.map(({ dy }) => dy)];
     const reach = { left: Math.min(...xs), top: Math.min(...ys), right: Math.max(...xs), bottom: Math.max(...ys) };
     this.reach = reach;
     this.centre = { x: (reach.left + reach.right + 1) / 2, y: (reach.top + reach.bottom + 1) / 2 };
@@ -92,7 +94,8 @@ export class Tracker {
 
   private search({ data, width, height }: Pixels, x0: number, y0: number, x1: number, y1: number, step: number, most: number) {
     let best: { x: number; y: number } | null = null;
-    let least = most * 3 * this.points.length;
+    const { points } = this;
+    let least = (most * 3 * points.length) / 5;
     // The box may stick out at an edge, and the thing in it by no more than its soft rim.
     const { left: l, top: t, right: r, bottom: b } = this.reach;
     const [left, top] = [Math.max(Math.round(x0), -l - 1), Math.max(Math.round(y0), -t - 1)];
@@ -100,11 +103,12 @@ export class Tracker {
     for (let y = top; y <= bottom; y += step)
       for (let x = left; x <= right; x += step) {
         let sum = 0;
-        for (const { dx, dy, r, g, b } of this.points) {
-          const [px, py] = [x + dx, y + dy];
+        for (let p = 0; p < points.length; p += 5) {
+          const px = x + (points[p] as number);
+          const py = y + (points[p + 1] as number);
           if (px < 0 || py < 0 || px >= width || py >= height) continue;
           const i = (py * width + px) * 4;
-          sum += Math.abs((data[i] as number) - r) + Math.abs((data[i + 1] as number) - g) + Math.abs((data[i + 2] as number) - b);
+          sum += Math.abs((data[i] as number) - (points[p + 2] as number)) + Math.abs((data[i + 1] as number) - (points[p + 3] as number)) + Math.abs((data[i + 2] as number) - (points[p + 4] as number));
           if (sum >= least) break;
         }
         if (sum < least) {

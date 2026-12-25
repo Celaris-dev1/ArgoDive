@@ -157,6 +157,7 @@ async function useThePhone() {
     return result as T;
   };
   const list = await time('list', () => bar.ask<{ app: string; things: { kind: string; text?: string }[] }>('look'));
+  await Bun.write('shots/phone-list.json', JSON.stringify(list));
   check('lists what is there', list.app === 'Settings' && list.things.length > 10, list.app);
   const picture = await time('picture', () => bar.ask<{ width: number; height: number; w: number; data: string }>('picture'));
   check('takes a picture', picture.width > 300 && Math.max(picture.width, picture.height) <= 1280 && picture.data.length > 5_000, [picture.width, picture.height]);
